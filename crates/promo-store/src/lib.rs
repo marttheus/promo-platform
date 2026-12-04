@@ -2,7 +2,7 @@
 //! Tudo que entra passa pela validação do domínio; o que sai já é tipo válido.
 
 use chrono::{DateTime, Duration, Utc};
-use promo_core::{Centavos, Disparo, Monitor, MonitorCfg, monitor::ErroMonitor};
+use promo_core::{Centavos, Disparo, Monitor, MonitorCfg, PesquisaPreco, TipoMonitor, monitor::ErroMonitor};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
@@ -21,6 +21,12 @@ pub enum ErroStore {
     MonitorCorrompido { id: i64, erro: String },
     #[error("monitor #{0} não existe")]
     MonitorInexistente(i64),
+    #[error("pesquisa #{0} não existe")]
+    PesquisaInexistente(i64),
+    #[error("pesquisa #{id} gravada com JSON inválido: {erro}")]
+    PesquisaCorrompida { id: i64, erro: String },
+    #[error("preço-alvo só se aplica a monitor de produto")]
+    AlvoEmMonitorDeCupom,
 }
 
 pub type Resultado<T> = Result<T, ErroStore>;
@@ -56,6 +62,18 @@ const MIGRACOES: &[&str] = &[r#"
     );
     CREATE INDEX alertas_dedupe ON alertas(monitor_id, chave, criado_em);
     CREATE TABLE config (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+"#, r#"
+    CREATE TABLE pesquisas_preco (
+        id         INTEGER PRIMARY KEY,
+        monitor_id INTEGER REFERENCES monitores(id) ON DELETE SET NULL,
+        produto    TEXT NOT NULL,
+        preco_alvo INTEGER NOT NULL,
+        dados      TEXT NOT NULL,
+        custo_usd  REAL,
+        aplicada   INTEGER NOT NULL DEFAULT 0,
+        criado_em  TEXT NOT NULL
+    );
+    CREATE INDEX pesquisas_monitor ON pesquisas_preco(monitor_id, criado_em);
 "#];
 
 pub struct Store {
@@ -86,6 +104,17 @@ pub struct Alerta {
     pub texto: String,
     pub criado_em: DateTime<Utc>,
     pub visto: bool,
+}
+
+/// Pesquisa de preço-alvo gravada, com de onde veio e se já foi aplicada.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PesquisaSalva {
+    pub id: i64,
+    pub monitor_id: Option<i64>,
+    pub pesquisa: PesquisaPreco,
+    pub custo_usd: Option<f64>,
+    pub aplicada: bool,
+    pub criado_em: DateTime<Utc>,
 }
 
 /// O que acompanha um disparo ao ser gravado.
@@ -206,6 +235,85 @@ impl Store {
 
     pub fn remover_monitor(&self, id: i64) -> Resultado<bool> {
         Ok(self.con.execute("DELETE FROM monitores WHERE id = ?1", [id])? > 0)
+    }
+
+    pub fn monitor(&self, id: i64) -> Resultado<MonitorCfg> {
+        self.listar_monitores()?.into_iter().find(|m| m.id == id).ok_or(ErroStore::MonitorInexistente(id))
+    }
+
+    // ---------- pesquisas de preço ----------
+
+    /// Grava uma pesquisa já validada (o registro da fonte do alvo). Devolve o id.
+    pub fn registrar_pesquisa(
+        &self,
+        p: &PesquisaPreco,
+        monitor_id: Option<i64>,
+        custo_usd: Option<f64>,
+        agora: DateTime<Utc>,
+    ) -> Resultado<i64> {
+        if let Some(id) = monitor_id {
+            self.monitor(id)?;
+        }
+        self.con.execute(
+            "INSERT INTO pesquisas_preco (monitor_id, produto, preco_alvo, dados, custo_usd, criado_em)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                monitor_id,
+                p.produto,
+                p.preco_alvo.0,
+                serde_json::to_string(p).expect("PesquisaPreco serializa"),
+                custo_usd,
+                ts(agora)
+            ],
+        )?;
+        Ok(self.con.last_insert_rowid())
+    }
+
+    /// Mais recentes primeiro; `monitor_id` filtra as de um monitor.
+    pub fn pesquisas(&self, monitor_id: Option<i64>, limite: usize) -> Resultado<Vec<PesquisaSalva>> {
+        let mut st = self.con.prepare(
+            "SELECT id, monitor_id, dados, custo_usd, aplicada, criado_em FROM pesquisas_preco
+             WHERE ?1 IS NULL OR monitor_id = ?1 ORDER BY id DESC LIMIT ?2",
+        )?;
+        let linhas = st.query_map(params![monitor_id, limite as i64], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<f64>>(3)?,
+                r.get::<_, bool>(4)?,
+                r.get::<_, String>(5)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for l in linhas {
+            let (id, monitor_id, dados, custo_usd, aplicada, criado) = l?;
+            let pesquisa = serde_json::from_str(&dados)
+                .map_err(|e| ErroStore::PesquisaCorrompida { id, erro: e.to_string() })?;
+            let criado_em = ler_ts(Some(criado)).unwrap_or_default();
+            out.push(PesquisaSalva { id, monitor_id, pesquisa, custo_usd, aplicada, criado_em });
+        }
+        Ok(out)
+    }
+
+    /// Usa o alvo da pesquisa como preço máximo do monitor e liga os dois.
+    pub fn aplicar_pesquisa(&self, pesquisa_id: i64, monitor_id: i64, agora: DateTime<Utc>) -> Resultado<MonitorCfg> {
+        let alvo: Option<i64> = self
+            .con
+            .query_row("SELECT preco_alvo FROM pesquisas_preco WHERE id = ?1", [pesquisa_id], |r| r.get(0))
+            .optional()?;
+        let alvo = Centavos(alvo.ok_or(ErroStore::PesquisaInexistente(pesquisa_id))?);
+        let mut cfg = self.monitor(monitor_id)?;
+        if cfg.tipo != TipoMonitor::Produto {
+            return Err(ErroStore::AlvoEmMonitorDeCupom);
+        }
+        cfg.preco_max = Some(alvo);
+        self.salvar_monitor(&cfg, agora)?;
+        self.con.execute(
+            "UPDATE pesquisas_preco SET aplicada = 1, monitor_id = ?1 WHERE id = ?2",
+            params![monitor_id, pesquisa_id],
+        )?;
+        Ok(cfg)
     }
 
     // ---------- canais ----------
@@ -507,5 +615,52 @@ mod testes {
         s.remover_canal("pechinchou").unwrap();
         assert_eq!(s.semear_canais_iniciais().unwrap(), 0);
         assert_eq!(s.listar_canais().unwrap().len(), CANAIS_INICIAIS.len() - 1);
+    }
+
+    fn pesquisa() -> PesquisaPreco {
+        PesquisaPreco {
+            produto: "Barra Domyos".into(),
+            preco_alvo: Centavos(22990),
+            menor_visto: Some(Centavos(21999)),
+            preco_tipico: Some(Centavos(29900)),
+            confianca: promo_core::Confianca::Media,
+            justificativa: "mínimo em outubro".into(),
+            fontes: vec![promo_core::Fonte {
+                url: "https://www.zoom.com.br/x".into(),
+                descricao: "Zoom".into(),
+                preco: Some(Centavos(21999)),
+                quando: Some("out/2026".into()),
+            }],
+        }
+    }
+
+    #[test]
+    fn pesquisa_gravada_e_aplicada_no_monitor() {
+        let s = Store::em_memoria().unwrap();
+        let m = s.salvar_monitor(&cfg_barra(), agora()).unwrap();
+        let p = s.registrar_pesquisa(&pesquisa(), None, Some(0.2), agora()).unwrap();
+        let cfg = s.aplicar_pesquisa(p, m, agora()).unwrap();
+        assert_eq!(cfg.preco_max, Some(Centavos(22990)));
+        assert_eq!(s.monitor(m).unwrap().preco_max, Some(Centavos(22990)));
+        let lista = s.pesquisas(Some(m), 10).unwrap();
+        assert_eq!(lista.len(), 1);
+        assert!(lista[0].aplicada);
+        assert_eq!(lista[0].pesquisa, pesquisa());
+        assert_eq!(lista[0].custo_usd, Some(0.2));
+        // apagar o monitor mantém o registro da pesquisa, só solta o vínculo
+        s.remover_monitor(m).unwrap();
+        assert_eq!(s.pesquisas(None, 10).unwrap()[0].monitor_id, None);
+    }
+
+    #[test]
+    fn alvo_nao_vai_para_monitor_de_cupom_nem_inexistente() {
+        let s = Store::em_memoria().unwrap();
+        let cupom = MonitorCfg { nome: "Cupons".into(), tipo: TipoMonitor::Cupom, ..Default::default() };
+        let m = s.salvar_monitor(&cupom, agora()).unwrap();
+        let p = s.registrar_pesquisa(&pesquisa(), None, None, agora()).unwrap();
+        assert!(matches!(s.aplicar_pesquisa(p, m, agora()), Err(ErroStore::AlvoEmMonitorDeCupom)));
+        assert!(matches!(s.aplicar_pesquisa(p, 99, agora()), Err(ErroStore::MonitorInexistente(99))));
+        assert!(matches!(s.aplicar_pesquisa(42, m, agora()), Err(ErroStore::PesquisaInexistente(42))));
+        assert!(s.registrar_pesquisa(&pesquisa(), Some(99), None, agora()).is_err());
     }
 }

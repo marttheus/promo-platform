@@ -2917,6 +2917,7 @@ dependencies = [
  "clap",
  "promo-core",
  "promo-fontes",
+ "promo-ia",
  "promo-motor",
  "promo-store",
 ]

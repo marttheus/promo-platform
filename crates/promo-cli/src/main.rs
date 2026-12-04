@@ -36,6 +36,11 @@ enum Cmd {
         #[command(subcommand)]
         acao: AcaoMonitor,
     },
+    /// Tarefas com IA (Claude Code instalado e logado)
+    Ia {
+        #[command(subcommand)]
+        acao: AcaoIa,
+    },
     /// Últimos alertas
     Alertas {
         #[arg(long, default_value_t = 20)]
@@ -70,6 +75,37 @@ enum AcaoCanal {
     Importar { arquivo: PathBuf },
     List,
     Rm { canal: String },
+}
+
+#[derive(Subcommand)]
+enum AcaoIa {
+    /// Pesquisa o histórico de preço na web e propõe um preço-alvo, com fontes
+    Preco {
+        /// O produto (se omitido com --monitor, usa o nome e os termos do monitor)
+        produto: Option<String>,
+        /// Contexto extra: modelo, tamanho, cor...
+        #[arg(long, default_value = "")]
+        detalhes: String,
+        /// Liga a pesquisa a este monitor
+        #[arg(long)]
+        monitor: Option<i64>,
+        /// Usa o alvo como preço máximo do monitor (exige --monitor)
+        #[arg(long, requires = "monitor")]
+        aplicar: bool,
+        /// Pesquisa e mostra, mas não grava nada
+        #[arg(long, conflicts_with = "aplicar")]
+        dry_run: bool,
+        /// Modelo do Claude (ex.: sonnet, opus); padrão: o da conta
+        #[arg(long)]
+        modelo: Option<String>,
+    },
+    /// Pesquisas já feitas
+    Historico {
+        #[arg(long)]
+        monitor: Option<i64>,
+    },
+    /// Mostra qual Claude Code será usado
+    Onde,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -122,6 +158,24 @@ fn reais(s: &Option<String>, campo: &str) -> Result<Option<Centavos>> {
     s.as_deref()
         .map(|v| Centavos::parse_brl(v).with_context(|| format!("{campo}: {v:?} não é um valor em reais")))
         .transpose()
+}
+
+fn imprimir_pesquisa(p: &promo_core::PesquisaPreco) {
+    let opt = |c: Option<Centavos>| c.map(|v| v.to_string()).unwrap_or("?".into());
+    println!(
+        "{}: alvo {} (menor visto {}, típico {}) · confiança {}",
+        p.produto,
+        p.preco_alvo,
+        opt(p.menor_visto),
+        opt(p.preco_tipico),
+        p.confianca.nome()
+    );
+    println!("    {}", p.justificativa);
+    for f in &p.fontes {
+        let preco = f.preco.map(|v| format!(" {v}")).unwrap_or_default();
+        let quando = f.quando.as_deref().map(|q| format!(" ({q})")).unwrap_or_default();
+        println!("    - {}{preco}{quando}: {}", f.descricao, f.url);
+    }
 }
 
 fn main() -> Result<()> {
@@ -250,6 +304,60 @@ fn main() -> Result<()> {
             }
             AcaoMonitor::Rm { id } => {
                 println!("{}", if store.remover_monitor(id)? { "removido" } else { "não existia" });
+            }
+        },
+        Cmd::Ia { acao } => match acao {
+            AcaoIa::Onde => {
+                let p = promo_ia::localizar_claude()?;
+                println!("{} {}", p.exe.display(), p.prefixo.iter().map(|s| s.to_string_lossy()).collect::<Vec<_>>().join(" "));
+            }
+            AcaoIa::Historico { monitor } => {
+                for p in store.pesquisas(monitor, 50)? {
+                    imprimir_pesquisa(&p.pesquisa);
+                    println!(
+                        "    #{} em {} · monitor {} · {}{}
+",
+                        p.id,
+                        p.criado_em.with_timezone(&Local).format("%d/%m %H:%M"),
+                        p.monitor_id.map(|m| format!("#{m}")).unwrap_or("-".into()),
+                        if p.aplicada { "aplicada" } else { "não aplicada" },
+                        p.custo_usd.map(|c| format!(" · US$ {c:.2}")).unwrap_or_default()
+                    );
+                }
+            }
+            AcaoIa::Preco { produto, detalhes, monitor, aplicar, dry_run, modelo } => {
+                let cfg = monitor.map(|id| store.monitor(id)).transpose()?;
+                let produto = match (produto, &cfg) {
+                    (Some(p), _) => p,
+                    (None, Some(m)) => {
+                        let termos = [&m.casamento.todos, &m.casamento.algum]
+                            .into_iter()
+                            .flatten()
+                            .map(|t| t.trim_end_matches('!').to_string())
+                            .filter(|t| !t.starts_with("re:"))
+                            .collect::<Vec<_>>();
+                        format!("{} ({})", m.nome, termos.join(", "))
+                    }
+                    (None, None) => bail!("diga o produto ou use --monitor <id>"),
+                };
+                let modelo = modelo.or(store.config("ia_modelo")?);
+                let exec = promo_ia::ClaudeCli::novo(modelo)?;
+                eprintln!("pesquisando \"{produto}\" com o Claude Code (pode levar alguns minutos)...");
+                let r = promo_ia::pesquisar_preco(&exec, &produto, &detalhes)?;
+                imprimir_pesquisa(&r.pesquisa);
+                if let Some(c) = r.custo_usd {
+                    println!("    custo estimado: US$ {c:.2}");
+                }
+                if dry_run {
+                    println!("[dry-run] nada gravado");
+                } else {
+                    let id = store.registrar_pesquisa(&r.pesquisa, monitor, r.custo_usd, agora)?;
+                    println!("pesquisa #{id} gravada");
+                    if aplicar && let Some(m) = monitor {
+                        let cfg = store.aplicar_pesquisa(id, m, agora)?;
+                        println!("monitor #{m} agora avisa até {}", cfg.preco_max.map(|p| p.to_string()).unwrap_or_default());
+                    }
+                }
             }
         },
         Cmd::Alertas { limite } => {

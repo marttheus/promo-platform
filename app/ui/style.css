@@ -104,7 +104,17 @@ main { padding: 18px 20px 40px; max-width: 980px; }
   border-radius: var(--raio);
   padding: 12px 14px;
 }
-.lista > li.novo { background: var(--novo); }
+.lista > li.novo { background: var(--novo); border-left: 4px solid var(--marca); padding-left: 11px; }
+.grupo + .grupo { margin-top: 28px; padding-top: 18px; border-top: 1px dashed var(--borda); }
+.grupo-titulo {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 0 10px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+}
+.grupo-titulo.suave { color: var(--suave); }
+.contagem { font-size: 12px; font-weight: 600; letter-spacing: 0; color: var(--suave); }
+#grupo-nao-lidos .contagem { background: var(--perigo); color: #fff; border-radius: 999px; padding: 0 7px; }
+.lista.lidos > li { opacity: .7; transition: opacity .15s; }
+.lista.lidos > li:hover, .lista.lidos > li:focus-within { opacity: 1; }
 .lista > li.inativo { opacity: .6; }
 
 .alerta { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; }

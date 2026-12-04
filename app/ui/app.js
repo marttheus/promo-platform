@@ -130,38 +130,52 @@ function linkDoPost(origem) {
   return m ? m[1] : null;
 }
 
+// Abrir a oferta ou o post conta como ler o alerta.
+async function abrirAlerta(a, url) {
+  await chamar("abrir_link", { url });
+  if (!a.visto) await chamar("marcar_visto", { id: a.id });
+}
+
+function itemAlerta(a) {
+  const post = linkDoPost(a.origem);
+  return el(
+    "li",
+    { class: `alerta${a.visto ? "" : " novo"}` },
+    el("div", {}, el("div", { class: "titulo", text: a.titulo }), el("div", { class: "meta", text: a.motivo })),
+    el("div", { class: "preco", text: reais(a.preco) }),
+    el(
+      "div",
+      { class: "acoes" },
+      a.loja ? el("span", { class: "chip", text: a.loja }) : null,
+      el("span", { class: "meta", text: `${hora(a.criado_em)} · ${a.origem.split(" ")[0]}` }),
+      el("span", { class: "espaco" }),
+      a.visto
+        ? null
+        : el("button", { type: "button", class: "sec", text: "Marcar como lido", onclick: () => chamar("marcar_visto", { id: a.id }) }),
+      el("button", { type: "button", text: "Abrir oferta", onclick: () => abrirAlerta(a, a.link) }),
+      post && post !== a.link
+        ? el("button", { type: "button", class: "sec", text: "Ver post", onclick: () => abrirAlerta(a, post) })
+        : null
+    ),
+    el("details", {}, el("summary", { text: "Texto do post" }), el("pre", { text: a.texto }))
+  );
+}
+
 async function carregarAlertas() {
   const lista = await chamar("alertas", { limite: 200 });
-  const ul = $("#lista-alertas");
-  ul.replaceChildren(
-    ...lista.map((a) => {
-      const post = linkDoPost(a.origem);
-      return el(
-        "li",
-        { class: `alerta${a.visto ? "" : " novo"}` },
-        el("div", {}, el("div", { class: "titulo", text: a.titulo }), el("div", { class: "meta", text: a.motivo })),
-        el("div", { class: "preco", text: reais(a.preco) }),
-        el(
-          "div",
-          { class: "acoes" },
-          a.loja ? el("span", { class: "chip", text: a.loja }) : null,
-          el("span", { class: "meta", text: `${hora(a.criado_em)} · ${a.origem.split(" ")[0]}` }),
-          el("span", { class: "espaco" }),
-          el("button", { type: "button", text: "Abrir oferta", onclick: () => chamar("abrir_link", { url: a.link }) }),
-          post && post !== a.link
-            ? el("button", { type: "button", class: "sec", text: "Ver post", onclick: () => chamar("abrir_link", { url: post }) })
-            : null
-        ),
-        el("details", {}, el("summary", { text: "Texto do post" }), el("pre", { text: a.texto }))
-      );
-    })
-  );
+  const naoLidos = lista.filter((a) => !a.visto);
+  const lidos = lista.filter((a) => a.visto);
+  $("#lista-nao-lidos").replaceChildren(...naoLidos.map(itemAlerta));
+  $("#lista-lidos").replaceChildren(...lidos.map(itemAlerta));
+  $("#grupo-nao-lidos").hidden = naoLidos.length === 0;
+  $("#grupo-lidos").hidden = lidos.length === 0;
+  $("#n-nao-lidos").textContent = String(naoLidos.length);
+  $("#n-lidos").textContent = String(lidos.length);
   $("#vazio-alertas").hidden = lista.length > 0;
-  const naoVistos = lista.filter((a) => !a.visto).length;
   const badge = $("#badge");
-  badge.hidden = naoVistos === 0;
-  badge.textContent = String(naoVistos);
-  $("#btn-vistos").disabled = naoVistos === 0;
+  badge.hidden = naoLidos.length === 0;
+  badge.textContent = String(naoLidos.length);
+  $("#btn-vistos").disabled = naoLidos.length === 0;
 }
 
 $("#btn-vistos").addEventListener("click", async () => {
@@ -631,4 +645,5 @@ const carregar = {
     if (antes && !ev.payload.rodando && abaAtual === "canais") carregarCanais();
   });
   await listen("alertas-novos", () => carregarAlertas());
+  await listen("alertas-lidos", () => carregarAlertas());
 })();

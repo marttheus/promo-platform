@@ -191,7 +191,7 @@ fn rodada(app: &AppHandle, st: &Mutex<Status>, store: &Store, clientes: &Cliente
         }
         let _ = app.emit("alertas-novos", novos.len());
     }
-    crate::dica_bandeja(app, novos.len());
+    crate::contador::mostrar(app, store.nao_vistos().unwrap_or(0));
     let n_novos = novos.len();
     let canais_ok = rels.first().filter(|_| tem_canais).map_or(0, |r| r.canais_ok.len());
     let falhas: Vec<(String, String)> = rels.iter().flat_map(|r| r.falhas.clone()).collect();

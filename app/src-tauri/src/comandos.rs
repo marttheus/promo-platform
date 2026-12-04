@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use promo_core::{Centavos, Loja, MonitorCfg, TipoMonitor, termos::CasamentoCfg};
 use promo_fontes::Canal;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -359,8 +359,22 @@ pub fn alertas(estado: State<Estado>, limite: Option<usize>) -> R<Vec<AlertaView
 #[tauri::command]
 pub fn marcar_vistos(app: AppHandle, estado: State<Estado>) -> R<usize> {
     let n = store!(estado).marcar_vistos().map_err(txt)?;
-    crate::dica_bandeja(&app, 0);
+    crate::contador::mostrar(&app, 0);
+    let _ = app.emit("alertas-lidos", ());
     Ok(n)
+}
+
+/// Marca um alerta como lido (ao abrir a oferta, na janela ou no pop-up).
+#[tauri::command]
+pub fn marcar_visto(app: AppHandle, estado: State<Estado>, id: i64) -> R<()> {
+    let restantes = {
+        let s = store!(estado);
+        s.marcar_visto(id).map_err(txt)?;
+        s.nao_vistos().map_err(txt)?
+    };
+    crate::contador::mostrar(&app, restantes);
+    let _ = app.emit("alertas-lidos", ());
+    Ok(())
 }
 
 /// Só abre http(s) no navegador padrão; nada de `file:` ou esquemas de app.
@@ -451,6 +465,7 @@ pub async fn testar_alerta(app: AppHandle, estado: State<'_, Estado>) -> R<()> {
     popup::mostrar(
         &app,
         vec![popup::ItemPopup {
+            id: None,
             titulo: "Alerta de teste: é assim que um alerta aparece".into(),
             preco: Some("R$ 229,90".into()),
             detalhe: "preço efetivo ≤ R$ 240,00 · Amazon".into(),

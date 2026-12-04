@@ -27,9 +27,16 @@
     <section id="aba-alertas" class="aba" role="tabpanel">
       <div class="barra">
         <h2>Alertas</h2>
-        <button id="btn-vistos" class="sec" type="button">Marcar todos como vistos</button>
+        <button id="btn-vistos" class="sec" type="button">Marcar todos como lidos</button>
       </div>
-      <ul id="lista-alertas" class="lista"></ul>
+      <section id="grupo-nao-lidos" class="grupo" hidden>
+        <h3 class="grupo-titulo">Não lidos <span id="n-nao-lidos" class="contagem"></span></h3>
+        <ul id="lista-nao-lidos" class="lista"></ul>
+      </section>
+      <section id="grupo-lidos" class="grupo" hidden>
+        <h3 class="grupo-titulo suave">Lidos <span id="n-lidos" class="contagem"></span></h3>
+        <ul id="lista-lidos" class="lista lidos"></ul>
+      </section>
       <p id="vazio-alertas" class="vazio" hidden>Nenhum alerta ainda. Quando um monitor bater, ele aparece aqui e num pop-up no canto da tela.</p>
     </section>
 

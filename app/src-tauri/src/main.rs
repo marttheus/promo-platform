@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod comandos;
+mod contador;
 mod popup;
 mod vigia;
 
@@ -14,7 +15,7 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WindowEvent, Wry};
 
-const BANDEJA: &str = "principal";
+pub const BANDEJA: &str = "principal";
 /// Argumento passado pelo início automático com o Windows: sobe só na bandeja.
 const ARG_MINIMIZADO: &str = "--minimizado";
 
@@ -32,18 +33,7 @@ pub fn mostrar(app: &AppHandle) {
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
-}
-
-/// Dica do ícone da bandeja: mostra se a última rodada trouxe novidade.
-pub fn dica_bandeja(app: &AppHandle, novos: usize) {
-    if let Some(t) = app.tray_by_id(BANDEJA) {
-        let dica = match novos {
-            0 => "Promo — monitorando".to_string(),
-            1 => "Promo — 1 alerta novo".to_string(),
-            n => format!("Promo — {n} alertas novos"),
-        };
-        let _ = t.set_tooltip(Some(dica));
-    }
+    contador::sobrepor(app);
 }
 
 pub fn sincronizar_pausa(app: &AppHandle, pausado: bool) {
@@ -103,10 +93,12 @@ fn main() {
             let store = Store::abrir(&banco)?;
             store.semear_canais_iniciais()?;
             let pausado = vigia::pausado(&store);
+            let nao_lidos = store.nao_vistos().unwrap_or(0);
             let controle = vigia::iniciar(app.handle().clone(), banco.clone())?;
             app.manage(Estado { store: Mutex::new(store), vigia: controle, banco: banco.clone() });
             let item = criar_bandeja(app.handle(), pausado)?;
             app.manage(ItemPausa(item));
+            contador::mostrar(app.handle(), nao_lidos);
             if !std::env::args().any(|a| a == ARG_MINIMIZADO) {
                 mostrar(app.handle());
             }
@@ -137,6 +129,7 @@ fn main() {
             comandos::remover_canal,
             comandos::alertas,
             comandos::marcar_vistos,
+            comandos::marcar_visto,
             comandos::abrir_link,
             comandos::status,
             comandos::escanear_agora,

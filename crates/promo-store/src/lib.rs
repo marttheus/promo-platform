@@ -464,6 +464,17 @@ impl Store {
         Ok(self.con.execute("UPDATE alertas SET visto = 1 WHERE visto = 0", [])?)
     }
 
+    /// Marca um alerta como visto; `false` se ele não existe ou já estava visto.
+    pub fn marcar_visto(&self, id: i64) -> Resultado<bool> {
+        Ok(self.con.execute("UPDATE alertas SET visto = 1 WHERE id = ?1 AND visto = 0", [id])? == 1)
+    }
+
+    /// Quantos alertas ainda não foram vistos (todos, não só os recentes).
+    pub fn nao_vistos(&self) -> Resultado<usize> {
+        let n: i64 = self.con.query_row("SELECT COUNT(*) FROM alertas WHERE visto = 0", [], |r| r.get(0))?;
+        Ok(usize::try_from(n).unwrap_or(0))
+    }
+
     // ---------- config ----------
 
     pub fn config(&self, chave: &str) -> Resultado<Option<String>> {
@@ -588,7 +599,13 @@ mod testes {
         let recentes = s.alertas_recentes(10).unwrap();
         assert_eq!(recentes.len(), 3);
         assert_eq!(recentes[0].chave, "produto:y");
-        assert_eq!(s.marcar_vistos().unwrap(), 3);
+        assert_eq!(s.nao_vistos().unwrap(), 3);
+        assert!(s.marcar_visto(recentes[0].id).unwrap());
+        assert!(!s.marcar_visto(recentes[0].id).unwrap(), "já estava visto");
+        assert!(!s.marcar_visto(9999).unwrap(), "não existe");
+        assert_eq!(s.nao_vistos().unwrap(), 2);
+        assert_eq!(s.marcar_vistos().unwrap(), 2);
+        assert_eq!(s.nao_vistos().unwrap(), 0);
     }
 
     #[test]

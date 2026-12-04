@@ -19,6 +19,8 @@ pub const SONS: [(&str, &[u8]); 2] =
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ItemPopup {
+    /// Alerta gravado (para marcar como lido ao abrir); `None` no alerta de teste.
+    pub id: Option<i64>,
     pub titulo: String,
     pub preco: Option<String>,
     pub detalhe: String,
@@ -40,6 +42,7 @@ pub fn item_de(a: &Achado) -> ItemPopup {
     let d = &a.disparo;
     let loja = d.loja.map(|l| format!(" · {}", l.nome())).unwrap_or_default();
     ItemPopup {
+        id: a.alerta.as_ref().map(|al| al.id),
         titulo: d.titulo.clone(),
         preco: d.preco.map(|p| p.to_string()),
         detalhe: format!("{}{loja}", d.motivo),
@@ -130,7 +133,7 @@ mod testes {
     use super::*;
 
     fn item(t: &str) -> ItemPopup {
-        ItemPopup { titulo: t.into(), preco: None, detalhe: String::new(), link: String::new() }
+        ItemPopup { id: None, titulo: t.into(), preco: None, detalhe: String::new(), link: String::new() }
     }
 
     #[test]

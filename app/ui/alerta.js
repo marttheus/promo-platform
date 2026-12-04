@@ -56,6 +56,7 @@ function desenhar(c) {
         b.type = "button";
         b.addEventListener("click", () => {
           invoke("abrir_link", { url: i.link });
+          if (i.id != null) invoke("marcar_visto", { id: i.id });
           fechar();
         });
         li.append(b);

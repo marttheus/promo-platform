@@ -1,14 +1,465 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
+//! Banco local (SQLite): monitores, canais com cursor, alertas com dedupe.
+//! Tudo que entra passa pela validação do domínio; o que sai já é tipo válido.
+
+use chrono::{DateTime, Duration, Utc};
+use promo_core::{Centavos, Disparo, Monitor, MonitorCfg, monitor::ErroMonitor};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::path::Path;
+
+/// Cupom igual dentro desta janela não alerta de novo.
+pub const JANELA_CUPOM: Duration = Duration::days(7);
+/// Produto: dentro desta janela só realerta se o preço cair.
+pub const JANELA_PRODUTO: Duration = Duration::days(30);
+
+#[derive(Debug, thiserror::Error)]
+pub enum ErroStore {
+    #[error("banco: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("monitor inválido: {0}")]
+    Monitor(#[from] ErroMonitor),
+    #[error("monitor #{id} gravado com JSON inválido: {erro}")]
+    MonitorCorrompido { id: i64, erro: String },
+    #[error("monitor #{0} não existe")]
+    MonitorInexistente(i64),
+}
+
+pub type Resultado<T> = Result<T, ErroStore>;
+
+const MIGRACOES: &[&str] = &[r#"
+    CREATE TABLE monitores (
+        id            INTEGER PRIMARY KEY,
+        cfg           TEXT NOT NULL,
+        criado_em     TEXT NOT NULL,
+        atualizado_em TEXT NOT NULL
+    );
+    CREATE TABLE canais (
+        nome           TEXT PRIMARY KEY COLLATE NOCASE,
+        ativo          INTEGER NOT NULL DEFAULT 1,
+        ultimo_post    INTEGER,
+        ultima_leitura TEXT,
+        ultimo_erro    TEXT,
+        descanso_ate   TEXT
+    );
+    CREATE TABLE alertas (
+        id         INTEGER PRIMARY KEY,
+        monitor_id INTEGER NOT NULL,
+        chave      TEXT NOT NULL,
+        preco      INTEGER,
+        titulo     TEXT NOT NULL,
+        motivo     TEXT NOT NULL,
+        loja       TEXT,
+        link       TEXT NOT NULL,
+        origem     TEXT NOT NULL,
+        texto      TEXT NOT NULL,
+        criado_em  TEXT NOT NULL,
+        visto      INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX alertas_dedupe ON alertas(monitor_id, chave, criado_em);
+    CREATE TABLE config (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+"#];
+
+pub struct Store {
+    con: Connection,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CanalInfo {
+    pub nome: String,
+    pub ativo: bool,
+    pub ultimo_post: Option<i64>,
+    pub ultima_leitura: Option<DateTime<Utc>>,
+    pub ultimo_erro: Option<String>,
+    pub descanso_ate: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Alerta {
+    pub id: i64,
+    pub monitor_id: i64,
+    pub chave: String,
+    pub preco: Option<Centavos>,
+    pub titulo: String,
+    pub motivo: String,
+    pub loja: Option<String>,
+    pub link: String,
+    pub origem: String,
+    pub texto: String,
+    pub criado_em: DateTime<Utc>,
+    pub visto: bool,
+}
+
+/// O que acompanha um disparo ao ser gravado.
+#[derive(Debug, Clone)]
+pub struct Contexto<'a> {
+    pub link: &'a str,
+    pub origem: &'a str,
+    pub texto: &'a str,
+    pub agora: DateTime<Utc>,
+}
+
+fn ts(d: DateTime<Utc>) -> String {
+    d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+fn ler_ts(s: Option<String>) -> Option<DateTime<Utc>> {
+    s.and_then(|s| DateTime::parse_from_rfc3339(&s).ok()).map(|d| d.with_timezone(&Utc))
+}
+
+impl Store {
+    pub fn abrir(caminho: &Path) -> Resultado<Self> {
+        if let Some(dir) = caminho.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        Self::iniciar(Connection::open(caminho)?)
+    }
+
+    pub fn em_memoria() -> Resultado<Self> {
+        Self::iniciar(Connection::open_in_memory()?)
+    }
+
+    fn iniciar(con: Connection) -> Resultado<Self> {
+        con.busy_timeout(std::time::Duration::from_secs(5))?;
+        con.pragma_update(None, "journal_mode", "WAL")?;
+        con.pragma_update(None, "foreign_keys", true)?;
+        let versao: i64 = con.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        for (i, sql) in MIGRACOES.iter().enumerate().skip(versao.max(0) as usize) {
+            con.execute_batch(&format!("BEGIN; {sql}; PRAGMA user_version = {}; COMMIT;", i + 1))?;
+        }
+        Ok(Store { con })
+    }
+
+    // ---------- monitores ----------
+
+    /// Valida e grava. `cfg.id == 0` cria; senão atualiza. Devolve o id.
+    pub fn salvar_monitor(&self, cfg: &MonitorCfg, agora: DateTime<Utc>) -> Resultado<i64> {
+        Monitor::novo(cfg.clone())?;
+        let json = serde_json::to_string(cfg).expect("MonitorCfg serializa");
+        if cfg.id == 0 {
+            self.con.execute(
+                "INSERT INTO monitores (cfg, criado_em, atualizado_em) VALUES (?1, ?2, ?2)",
+                params![json, ts(agora)],
+            )?;
+            let id = self.con.last_insert_rowid();
+            let mut com_id = cfg.clone();
+            com_id.id = id;
+            self.con.execute(
+                "UPDATE monitores SET cfg = ?1 WHERE id = ?2",
+                params![serde_json::to_string(&com_id).expect("serializa"), id],
+            )?;
+            Ok(id)
+        } else {
+            let n = self.con.execute(
+                "UPDATE monitores SET cfg = ?1, atualizado_em = ?2 WHERE id = ?3",
+                params![json, ts(agora), cfg.id],
+            )?;
+            if n == 0 {
+                return Err(ErroStore::MonitorInexistente(cfg.id));
+            }
+            Ok(cfg.id)
+        }
+    }
+
+    pub fn listar_monitores(&self) -> Resultado<Vec<MonitorCfg>> {
+        let mut st = self.con.prepare("SELECT id, cfg FROM monitores ORDER BY id")?;
+        let linhas = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut out = Vec::new();
+        for l in linhas {
+            let (id, json) = l?;
+            let mut cfg: MonitorCfg =
+                serde_json::from_str(&json).map_err(|e| ErroStore::MonitorCorrompido { id, erro: e.to_string() })?;
+            cfg.id = id;
+            out.push(cfg);
+        }
+        Ok(out)
+    }
+
+    pub fn monitores_ativos(&self) -> Resultado<Vec<Monitor>> {
+        self.listar_monitores()?
+            .into_iter()
+            .filter(|c| c.ativo)
+            .map(|c| Monitor::novo(c).map_err(ErroStore::from))
+            .collect()
+    }
+
+    pub fn remover_monitor(&self, id: i64) -> Resultado<bool> {
+        Ok(self.con.execute("DELETE FROM monitores WHERE id = ?1", [id])? > 0)
+    }
+
+    // ---------- canais ----------
+
+    /// Adiciona (ou reativa) um canal. Devolve `true` se era novo.
+    pub fn adicionar_canal(&self, nome: &str) -> Resultado<bool> {
+        let n = self.con.execute("INSERT OR IGNORE INTO canais (nome) VALUES (?1)", [nome])?;
+        if n == 0 {
+            self.con.execute("UPDATE canais SET ativo = 1 WHERE nome = ?1", [nome])?;
+        }
+        Ok(n > 0)
+    }
+
+    pub fn remover_canal(&self, nome: &str) -> Resultado<bool> {
+        Ok(self.con.execute("DELETE FROM canais WHERE nome = ?1", [nome])? > 0)
+    }
+
+    pub fn ativar_canal(&self, nome: &str, ativo: bool) -> Resultado<bool> {
+        Ok(self.con.execute("UPDATE canais SET ativo = ?1 WHERE nome = ?2", params![ativo, nome])? > 0)
+    }
+
+    pub fn listar_canais(&self) -> Resultado<Vec<CanalInfo>> {
+        let mut st = self.con.prepare(
+            "SELECT nome, ativo, ultimo_post, ultima_leitura, ultimo_erro, descanso_ate FROM canais ORDER BY nome",
+        )?;
+        let it = st.query_map([], |r| {
+            Ok(CanalInfo {
+                nome: r.get(0)?,
+                ativo: r.get(1)?,
+                ultimo_post: r.get(2)?,
+                ultima_leitura: ler_ts(r.get(3)?),
+                ultimo_erro: r.get(4)?,
+                descanso_ate: ler_ts(r.get(5)?),
+            })
+        })?;
+        Ok(it.collect::<Result<_, _>>()?)
+    }
+
+    /// Leitura bem-sucedida: avança o cursor (nunca volta atrás) e limpa o erro.
+    pub fn registrar_leitura(&self, nome: &str, ultimo_post: i64, agora: DateTime<Utc>) -> Resultado<()> {
+        self.con.execute(
+            "UPDATE canais SET ultimo_post = MAX(COALESCE(ultimo_post, 0), ?1), ultima_leitura = ?2,
+                    ultimo_erro = NULL, descanso_ate = NULL WHERE nome = ?3",
+            params![ultimo_post, ts(agora), nome],
+        )?;
+        Ok(())
+    }
+
+    pub fn registrar_erro(
+        &self,
+        nome: &str,
+        erro: &str,
+        descanso_ate: Option<DateTime<Utc>>,
+        agora: DateTime<Utc>,
+    ) -> Resultado<()> {
+        self.con.execute(
+            "UPDATE canais SET ultimo_erro = ?1, descanso_ate = ?2, ultima_leitura = ?3 WHERE nome = ?4",
+            params![erro, descanso_ate.map(ts), ts(agora), nome],
+        )?;
+        Ok(())
+    }
+
+    // ---------- alertas ----------
+
+    /// Já alertado? Cupom: mesma chave na janela. Produto: mesma chave com preço igual ou menor.
+    pub fn ja_alertado(&self, d: &Disparo, agora: DateTime<Utc>) -> Resultado<bool> {
+        let janela = if d.preco.is_some() { JANELA_PRODUTO } else { JANELA_CUPOM };
+        let menor: Option<Option<i64>> = self
+            .con
+            .query_row(
+                "SELECT MIN(preco) FROM alertas WHERE monitor_id = ?1 AND chave = ?2 AND criado_em >= ?3
+                 HAVING COUNT(*) > 0",
+                params![d.monitor_id, d.chave, ts(agora - janela)],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(match (menor, d.preco) {
+            (None, _) => false,
+            (Some(_), None) => true,
+            (Some(None), Some(_)) => true,
+            (Some(Some(min)), Some(p)) => p.0 >= min,
+        })
+    }
+
+    /// Grava o alerta se ele for novo. Devolve o alerta gravado ou `None` se repetido.
+    pub fn registrar_se_novo(&self, d: &Disparo, ctx: &Contexto) -> Resultado<Option<Alerta>> {
+        if self.ja_alertado(d, ctx.agora)? {
+            return Ok(None);
+        }
+        let loja = d.loja.map(|l| l.slug().to_string());
+        self.con.execute(
+            "INSERT INTO alertas (monitor_id, chave, preco, titulo, motivo, loja, link, origem, texto, criado_em)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                d.monitor_id,
+                d.chave,
+                d.preco.map(|p| p.0),
+                d.titulo,
+                d.motivo,
+                loja,
+                ctx.link,
+                ctx.origem,
+                ctx.texto,
+                ts(ctx.agora)
+            ],
+        )?;
+        Ok(Some(Alerta {
+            id: self.con.last_insert_rowid(),
+            monitor_id: d.monitor_id,
+            chave: d.chave.clone(),
+            preco: d.preco,
+            titulo: d.titulo.clone(),
+            motivo: d.motivo.clone(),
+            loja,
+            link: ctx.link.to_string(),
+            origem: ctx.origem.to_string(),
+            texto: ctx.texto.to_string(),
+            criado_em: ctx.agora,
+            visto: false,
+        }))
+    }
+
+    pub fn alertas_recentes(&self, limite: usize) -> Resultado<Vec<Alerta>> {
+        let mut st = self.con.prepare(
+            "SELECT id, monitor_id, chave, preco, titulo, motivo, loja, link, origem, texto, criado_em, visto
+             FROM alertas ORDER BY id DESC LIMIT ?1",
+        )?;
+        let it = st.query_map([limite as i64], |r| {
+            Ok(Alerta {
+                id: r.get(0)?,
+                monitor_id: r.get(1)?,
+                chave: r.get(2)?,
+                preco: r.get::<_, Option<i64>>(3)?.map(Centavos),
+                titulo: r.get(4)?,
+                motivo: r.get(5)?,
+                loja: r.get(6)?,
+                link: r.get(7)?,
+                origem: r.get(8)?,
+                texto: r.get(9)?,
+                criado_em: ler_ts(r.get(10)?).unwrap_or_default(),
+                visto: r.get(11)?,
+            })
+        })?;
+        Ok(it.collect::<Result<_, _>>()?)
+    }
+
+    pub fn marcar_vistos(&self) -> Resultado<usize> {
+        Ok(self.con.execute("UPDATE alertas SET visto = 1 WHERE visto = 0", [])?)
+    }
+
+    // ---------- config ----------
+
+    pub fn config(&self, chave: &str) -> Resultado<Option<String>> {
+        Ok(self.con.query_row("SELECT valor FROM config WHERE chave = ?1", [chave], |r| r.get(0)).optional()?)
+    }
+
+    pub fn definir_config(&self, chave: &str, valor: &str) -> Resultado<()> {
+        self.con.execute(
+            "INSERT INTO config (chave, valor) VALUES (?1, ?2) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor",
+            params![chave, valor],
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
-mod tests {
+mod testes {
     use super::*;
+    use promo_core::termos::CasamentoCfg;
+
+    fn agora() -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-12-04T15:00:00Z").unwrap().with_timezone(&Utc)
+    }
+
+    fn cfg_barra() -> MonitorCfg {
+        MonitorCfg {
+            nome: "Barra".into(),
+            casamento: CasamentoCfg { algum: vec!["domyos".into()], ..Default::default() },
+            preco_max: Some(Centavos::de_reais(240)),
+            ..Default::default()
+        }
+    }
+
+    fn disparo(chave: &str, preco: Option<i64>) -> Disparo {
+        Disparo {
+            monitor_id: 1,
+            chave: chave.into(),
+            preco: preco.map(Centavos),
+            titulo: "t".into(),
+            motivo: "m".into(),
+            loja: None,
+        }
+    }
+
+    fn ctx(agora: DateTime<Utc>) -> Contexto<'static> {
+        Contexto { link: "https://x", origem: "@canal", texto: "texto", agora }
+    }
 
     #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
+    fn monitor_crud_com_validacao() {
+        let s = Store::em_memoria().unwrap();
+        let id = s.salvar_monitor(&cfg_barra(), agora()).unwrap();
+        assert_eq!(id, 1);
+        let lista = s.listar_monitores().unwrap();
+        assert_eq!(lista[0].id, 1);
+        assert_eq!(lista[0].nome, "Barra");
+
+        let mut alterado = lista[0].clone();
+        alterado.preco_max = Some(Centavos::de_reais(200));
+        s.salvar_monitor(&alterado, agora()).unwrap();
+        assert_eq!(s.listar_monitores().unwrap()[0].preco_max, Some(Centavos(20000)));
+
+        let invalido = MonitorCfg { nome: "sem termos".into(), preco_max: Some(Centavos(1)), ..Default::default() };
+        assert!(matches!(s.salvar_monitor(&invalido, agora()), Err(ErroStore::Monitor(_))));
+        assert!(matches!(
+            s.salvar_monitor(&MonitorCfg { id: 99, ..cfg_barra() }, agora()),
+            Err(ErroStore::MonitorInexistente(99))
+        ));
+        assert_eq!(s.monitores_ativos().unwrap().len(), 1);
+        assert!(s.remover_monitor(1).unwrap());
+        assert!(s.listar_monitores().unwrap().is_empty());
+    }
+
+    #[test]
+    fn cursor_nunca_volta() {
+        let s = Store::em_memoria().unwrap();
+        assert!(s.adicionar_canal("focandoeletro").unwrap());
+        assert!(!s.adicionar_canal("FocandoEletro").unwrap()); // mesmo canal (sem caixa)
+        s.registrar_leitura("focandoeletro", 100, agora()).unwrap();
+        s.registrar_leitura("focandoeletro", 90, agora()).unwrap();
+        let c = &s.listar_canais().unwrap()[0];
+        assert_eq!(c.ultimo_post, Some(100));
+        s.registrar_erro("focandoeletro", "HTTP 429", Some(agora() + Duration::minutes(15)), agora()).unwrap();
+        let c = &s.listar_canais().unwrap()[0];
+        assert_eq!(c.ultimo_erro.as_deref(), Some("HTTP 429"));
+        assert_eq!(c.descanso_ate, Some(agora() + Duration::minutes(15)));
+    }
+
+    #[test]
+    fn dedupe_de_cupom() {
+        let s = Store::em_memoria().unwrap();
+        let d = disparo("cupom:VFMELI", None);
+        assert!(s.registrar_se_novo(&d, &ctx(agora())).unwrap().is_some());
+        assert!(s.registrar_se_novo(&d, &ctx(agora())).unwrap().is_none());
+        // passou a janela: o mesmo código volta a valer como novo
+        assert!(s.registrar_se_novo(&d, &ctx(agora() + Duration::days(8))).unwrap().is_some());
+    }
+
+    #[test]
+    fn produto_so_realerta_se_cair() {
+        let s = Store::em_memoria().unwrap();
+        let c = ctx(agora());
+        assert!(s.registrar_se_novo(&disparo("produto:x", Some(22990)), &c).unwrap().is_some());
+        assert!(s.registrar_se_novo(&disparo("produto:x", Some(22990)), &c).unwrap().is_none());
+        assert!(s.registrar_se_novo(&disparo("produto:x", Some(23500)), &c).unwrap().is_none());
+        assert!(s.registrar_se_novo(&disparo("produto:x", Some(21990)), &c).unwrap().is_some());
+        assert!(s.registrar_se_novo(&disparo("produto:y", Some(30000)), &c).unwrap().is_some());
+        let recentes = s.alertas_recentes(10).unwrap();
+        assert_eq!(recentes.len(), 3);
+        assert_eq!(recentes[0].chave, "produto:y");
+        assert_eq!(s.marcar_vistos().unwrap(), 3);
+    }
+
+    #[test]
+    fn persiste_em_arquivo_e_migra_uma_vez() {
+        let dir = std::env::temp_dir().join(format!("promo-store-teste-{}", std::process::id()));
+        let caminho = dir.join("promo.db");
+        let _ = std::fs::remove_file(&caminho);
+        {
+            let s = Store::abrir(&caminho).unwrap();
+            s.salvar_monitor(&cfg_barra(), agora()).unwrap();
+            s.definir_config("iniciar_com_windows", "false").unwrap();
+        }
+        let s = Store::abrir(&caminho).unwrap();
+        assert_eq!(s.listar_monitores().unwrap().len(), 1);
+        assert_eq!(s.config("iniciar_com_windows").unwrap().as_deref(), Some("false"));
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -99,7 +99,8 @@ function desenharStatus(s) {
   else {
     const falhas = s.falhas?.length ? ` · ${s.falhas.length} com falha` : "";
     const novos = s.novos_na_ultima ? ` · ${s.novos_na_ultima} novo(s)` : " · nada novo";
-    txt = `Última varredura ${relativo(s.ultima)} · ${s.canais_ok} canais${falhas}${novos}`;
+    const lojas = s.busca_ativa && s.busca_ultima ? ` · lojas ${relativo(s.busca_ultima)}` : "";
+    txt = `Última varredura ${relativo(s.ultima)} · ${s.canais_ok} canais${lojas}${falhas}${novos}`;
     txt += s.pausado ? " · pausado" : s.proxima ? ` · próxima ${relativo(s.proxima)}` : "";
   }
   if (s.resumo && s.resumo.startsWith("nenhum canal")) txt = "Nenhum canal cadastrado: adicione na aba Canais";
@@ -125,7 +126,7 @@ $("#btn-pausar").addEventListener("click", async () => {
 // ---------- alertas ----------
 
 function linkDoPost(origem) {
-  const m = /(https:\/\/t\.me\/\S+)/.exec(origem || "");
+  const m = /(https:\/\/\S+)/.exec(origem || "");
   return m ? m[1] : null;
 }
 
@@ -147,7 +148,9 @@ async function carregarAlertas() {
           el("span", { class: "meta", text: `${hora(a.criado_em)} · ${a.origem.split(" ")[0]}` }),
           el("span", { class: "espaco" }),
           el("button", { type: "button", text: "Abrir oferta", onclick: () => chamar("abrir_link", { url: a.link }) }),
-          post ? el("button", { type: "button", class: "sec", text: "Ver post", onclick: () => chamar("abrir_link", { url: post }) }) : null
+          post && post !== a.link
+            ? el("button", { type: "button", class: "sec", text: "Ver post", onclick: () => chamar("abrir_link", { url: post }) })
+            : null
         ),
         el("details", {}, el("summary", { text: "Texto do post" }), el("pre", { text: a.texto }))
       );
@@ -188,10 +191,16 @@ function descreverMonitor(m) {
   return partes.join(" · ");
 }
 
+let buscaPorMonitor = new Map(); // monitor_id -> termo buscado nas lojas
 let pesquisaAplicada = new Map(); // monitor_id -> pesquisa aplicada mais recente
 
 async function carregarMonitores() {
-  const [lista, pesqs] = await Promise.all([chamar("listar_monitores"), chamar("pesquisas", { monitorId: null })]);
+  const [lista, pesqs, buscas] = await Promise.all([
+    chamar("listar_monitores"),
+    chamar("pesquisas", { monitorId: null }),
+    chamar("buscas_dos_monitores"),
+  ]);
+  buscaPorMonitor = new Map(buscas);
   pesquisaAplicada = new Map();
   for (const p of pesqs) if (p.aplicada && p.monitor_id != null && !pesquisaAplicada.has(p.monitor_id)) pesquisaAplicada.set(p.monitor_id, p);
   $("#lista-monitores").replaceChildren(
@@ -205,6 +214,7 @@ async function carregarMonitores() {
           el("div", {}, el("span", { class: "chip", text: m.tipo === "cupom" ? "Cupom" : "Produto" }), el("span", { class: "nome", text: m.nome })),
           el("div", { class: "meta", text: descreverMonitor(m) }),
           m.nota ? el("div", { class: "meta", text: m.nota }) : null,
+          buscaPorMonitor.has(m.id) ? el("div", { class: "meta", text: `busca nas lojas: “${buscaPorMonitor.get(m.id)}”` }) : null,
           origemAlvo(m)
         ),
         el(
@@ -269,11 +279,14 @@ function abrirMonitor(m) {
   f.avisar_horario_marcado.checked = m?.avisar_horario_marcado ?? true;
   f.nota.value = m?.nota ?? "";
   f.ativo.checked = m?.ativo ?? true;
+  f.buscar_lojas.checked = m?.buscar_lojas ?? true;
+  f.busca.value = m?.busca ?? "";
   for (const c of formM.querySelectorAll("[name=loja]")) c.checked = !!m?.lojas.includes(c.value);
   pesquisaUsada = null;
   $("#ia-resultado").hidden = true;
   desenharIa();
   ajustarTipo();
+  atualizarPrevia();
   dlg.showModal();
   f.nome.focus();
 }
@@ -299,6 +312,8 @@ formM.addEventListener("submit", async (ev) => {
     lojas: [...formM.querySelectorAll("[name=loja]:checked")].map((c) => c.value),
     avisar_horario_marcado: f.avisar_horario_marcado.checked,
     nota: f.nota.value,
+    buscar_lojas: f.buscar_lojas.checked,
+    busca: f.busca.value,
   };
   try {
     const id = await invoke("salvar_monitor", { form });
@@ -315,6 +330,31 @@ formM.addEventListener("submit", async (ev) => {
     p.scrollIntoView({ block: "nearest" });
   }
 });
+// prévia do que será buscado nas lojas
+function formParaPrevia() {
+  const f = formM.elements;
+  return {
+    id: 0, nome: f.nome.value || "x", tipo: f.tipo.value, ativo: true,
+    algum: f.algum.value, todos: f.todos.value, nenhum: f.nenhum.value,
+    preco_max: "", desconto_min_pct: null, cupom_min_reais: "", cupom_min_pct: null,
+    lojas: [], avisar_horario_marcado: true, nota: "",
+    buscar_lojas: f.buscar_lojas.checked, busca: f.busca.value,
+  };
+}
+let previaTimer;
+function atualizarPrevia() {
+  clearTimeout(previaTimer);
+  previaTimer = setTimeout(async () => {
+    const p = $("#previa-busca");
+    if (!formM.elements.buscar_lojas.checked) { p.textContent = "Só os canais do Telegram."; return; }
+    if (statusAtual && statusAtual.busca_ativa === false) { p.textContent = "A busca nas lojas está desligada em Ajustes."; return; }
+    const t = await invoke("previa_busca", { form: formParaPrevia() }).catch(() => null);
+    p.textContent = t ? `Vai buscar: “${t}”. As regras do monitor (termos, preço, lojas) filtram o resultado.` : "Preencha os termos.";
+  }, 250);
+}
+for (const n of ["nome", "algum", "todos", "busca"]) formM.elements[n].addEventListener("input", atualizarPrevia);
+formM.elements.buscar_lojas.addEventListener("change", atualizarPrevia);
+
 // ---------- pesquisa de preço com IA ----------
 
 let pesquisaUsada = null;
@@ -470,7 +510,19 @@ async function carregarAjustes() {
   $("#aj-intervalo").value = s.intervalo_min || 2;
   $("#aj-banco").textContent = s.banco;
   $("#aj-som").value = s.som;
+  $("#aj-busca").checked = s.busca_ativa;
+  $("#aj-busca-int").value = s.busca_intervalo_min || 30;
 }
+async function salvarBusca() {
+  try {
+    await chamar("definir_busca_lojas", { ligada: $("#aj-busca").checked, intervaloMin: Number($("#aj-busca-int").value) });
+    aviso($("#aj-busca").checked ? `Buscando nas lojas a cada ${$("#aj-busca-int").value} min` : "Busca nas lojas desligada");
+  } catch {
+    await carregarAjustes();
+  }
+}
+$("#aj-busca").addEventListener("change", salvarBusca);
+$("#aj-busca-int").addEventListener("change", salvarBusca);
 $("#aj-som").addEventListener("change", async (ev) => {
   await chamar("definir_som", { som: ev.target.value });
   await chamar("testar_alerta");

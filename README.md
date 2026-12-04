@@ -1,7 +1,8 @@
 # Promo — monitor pessoal de promoções
 
-App de bandeja para Windows que lê canais **públicos** de promoções do Telegram e mostra uma
-notificação quando aparece o que você procura, no preço que você quer. Tudo roda no seu
+App de bandeja para Windows que procura o que você quer em canais **públicos** de promoções do
+Telegram e nas ofertas das lojas (Amazon, Mercado Livre, Magalu, Shopee, KaBuM… via Pelando), e
+mostra um pop-up com som quando aparece no preço que você quer. Tudo roda no seu
 computador: sem conta, sem servidor, sem anúncio.
 
 - **Monitores de produto:** termos (`game` casa "games"; `tv!` só a palavra inteira; `re:` regex),
@@ -10,6 +11,10 @@ computador: sem conta, sem servidor, sem anúncio.
 - **Monitores de cupom:** valor mínimo em R$ ou %, por loja; cupons com horário marcado.
 - **Sem repetição:** o mesmo cupom não alerta de novo por 7 dias; o mesmo produto só alerta de
   novo se o preço cair. O mesmo cupom em vários canais vira um alerta só.
+- **Busca nas lojas (opcional, ligada por padrão):** a cada 30 min, procura o produto de cada monitor
+  nas ofertas do [Pelando](https://www.pelando.com.br), que reúne as lojas. Grátis, sem IA, com pausa
+  entre buscas e respeitando o `robots.txt`. As lojas não são consultadas direto: Zoom, Buscapé e
+  Promobit proíbem robôs na busca, e Amazon/Mercado Livre/Magalu só liberam por API de parceiro.
 - **Silêncio quando nada bate.** Nada é comprado, postado ou enviado em seu nome.
 - **Pesquisa de preço-alvo com IA (opcional):** com o [Claude Code](https://docs.anthropic.com/en/docs/claude-code/setup)
   instalado e uma assinatura do Claude (Pro ou Max), o app pesquisa o histórico de preço na web e sugere
@@ -40,7 +45,8 @@ valores coerentes; o alvo só vai para o monitor quando você clica em usar.
 ## Privacidade
 
 Os dados ficam em `%APPDATA%\promo-platform\promo.db` (SQLite). O app acessa apenas
-`t.me/s/<canal>` dos canais cadastrados e, se você ativar, o Claude Code da sua máquina.
+`t.me/s/<canal>` dos canais cadastrados, a busca do Pelando (se ligada) e, se você ativar, o Claude
+Code da sua máquina.
 
 ## Para desenvolvedores
 
@@ -49,7 +55,7 @@ Rust (edition 2024) + Tauri 2. Workspace:
 | crate | o que faz |
 |---|---|
 | `promo-core` | domínio puro: dinheiro em centavos, preços, cupons, lojas, monitores |
-| `promo-fontes` | leitura da prévia pública dos canais (`t.me/s`) |
+| `promo-fontes` | prévia pública dos canais (`t.me/s`) e busca do Pelando |
 | `promo-store` | SQLite: monitores, canais com cursor, alertas com dedupe, pesquisas |
 | `promo-motor` | uma rodada: lê, avalia, grava só o que é novo |
 | `promo-ia` | `claude -p` com JSON Schema e validação da resposta |

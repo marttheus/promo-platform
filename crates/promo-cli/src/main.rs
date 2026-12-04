@@ -5,7 +5,7 @@ use chrono::{Duration, Local, Utc};
 use clap::{Parser, Subcommand, ValueEnum};
 use promo_core::{Centavos, Loja, MonitorCfg, TipoMonitor, termos::CasamentoCfg};
 use promo_fontes::{Canal, Cliente};
-use promo_motor::{Opcoes, varrer_telegram};
+use promo_motor::{Opcoes, Relatorio, varrer_buscas, varrer_telegram};
 use promo_store::Store;
 use std::path::PathBuf;
 
@@ -64,6 +64,12 @@ enum FonteScan {
         /// Mostra cada achado com o texto do post
         #[arg(short, long)]
         verbose: bool,
+    },
+    /// Busca nas lojas (via Pelando) o produto de cada monitor com a opção ligada
+    Busca {
+        /// Não grava nada
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -163,6 +169,21 @@ fn reais(s: &Option<String>, campo: &str) -> Result<Option<Centavos>> {
         .transpose()
 }
 
+fn imprimir_relatorio(rel: &Relatorio, dry_run: bool, verbose: bool) {
+    println!("{}{}", if dry_run { "[dry-run] " } else { "" }, rel.resumo());
+    for a in &rel.achados {
+        let marca = if a.repetido { "  (repetido)" } else { "  NOVO" };
+        let preco = a.disparo.preco.map(|p| format!(" {p}")).unwrap_or_default();
+        println!(
+            "{marca} [monitor #{}] {}{preco} — {}\n        {} | {}",
+            a.disparo.monitor_id, a.disparo.titulo, a.disparo.motivo, a.link, a.origem
+        );
+        if verbose {
+            println!("        {}", a.texto.replace('\n', " / ").chars().take(300).collect::<String>());
+        }
+    }
+}
+
 fn imprimir_pesquisa(p: &promo_core::PesquisaPreco) {
     let opt = |c: Option<Centavos>| c.map(|v| v.to_string()).unwrap_or("?".into());
     println!(
@@ -194,18 +215,12 @@ fn main() -> Result<()> {
             }
             let op = Opcoes { dry_run, fresh, janela: Duration::minutes(janela_min) };
             let rel = varrer_telegram(&store, &Cliente::default(), agora, op)?;
-            println!("{}{}", if dry_run { "[dry-run] " } else { "" }, rel.resumo());
-            for a in &rel.achados {
-                let marca = if a.repetido { "  (repetido)" } else { "  NOVO" };
-                let preco = a.disparo.preco.map(|p| format!(" {p}")).unwrap_or_default();
-                println!(
-                    "{marca} [monitor #{}] {}{preco} — {}\n        {} | {}",
-                    a.disparo.monitor_id, a.disparo.titulo, a.disparo.motivo, a.link, a.origem
-                );
-                if verbose {
-                    println!("        {}", a.texto.replace('\n', " / ").chars().take(300).collect::<String>());
-                }
-            }
+            imprimir_relatorio(&rel, dry_run, verbose);
+        }
+        Cmd::Scan { fonte: FonteScan::Busca { dry_run } } => {
+            let op = Opcoes { dry_run, ..Default::default() };
+            let rel = varrer_buscas(&store, &Cliente::identificado(), agora, op)?;
+            imprimir_relatorio(&rel, dry_run, false);
         }
         Cmd::Canal { acao } => match acao {
             AcaoCanal::Add { canais } => {

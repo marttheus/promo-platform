@@ -3,13 +3,23 @@
 
 use chrono::{DateTime, Duration, Utc};
 use promo_core::{Analise, Disparo, Monitor};
-use promo_fontes::{Canal, Cliente, PostTelegram, ler_canal, telegram::ErroTelegram};
+use promo_core::preco::PrecoTexto;
+use promo_core::{Loja, texto::titulo_dedup};
+use promo_fontes::{Canal, Cliente, OfertaPelando, PostTelegram, ler_canal, pelando, telegram::ErroTelegram};
 use promo_store::{Alerta, Contexto, ErroStore, Store};
 
 /// Na primeira leitura de um canal (sem cursor) só entra o que saiu nesta janela.
 pub const JANELA_PRIMEIRA_LEITURA: Duration = Duration::minutes(30);
 /// Fonte que respondeu 403/429/503 descansa este tempo.
 pub const DESCANSO_BLOQUEIO: Duration = Duration::minutes(15);
+
+/// Na busca nas lojas, oferta publicada há mais que isto é ignorada.
+pub const IDADE_MAXIMA_BUSCA: Duration = Duration::days(7);
+/// Pausa entre uma busca e outra, para não pesar no site.
+pub const PAUSA_ENTRE_BUSCAS: std::time::Duration = std::time::Duration::from_millis(1500);
+/// Teto de buscas por rodada.
+pub const MAX_BUSCAS_POR_RODADA: usize = 20;
+const CHAVE_DESCANSO_PELANDO: &str = "descanso_pelando";
 
 #[derive(Debug, Clone, Copy)]
 pub struct Opcoes {
@@ -160,6 +170,94 @@ pub fn processar_posts(
     Ok(())
 }
 
+// ---------- busca nas lojas (via Pelando) ----------
+
+/// Converte uma oferta da busca em análise, sem reinterpretar o texto: preço e loja
+/// vêm dos campos do card; os termos do monitor casam com o título.
+pub fn analise_de_oferta(o: &OfertaPelando) -> Analise {
+    Analise {
+        titulo: o.titulo.clone(),
+        precos: PrecoTexto { preco: o.preco, antigo: None },
+        cupom: Default::default(),
+        loja: o.loja.as_deref().and_then(Loja::de_texto),
+        ids_produto: vec![format!("pelando:{}", o.id)],
+    }
+}
+
+/// Avalia as ofertas de uma busca contra o monitor que pediu a busca.
+pub fn processar_ofertas(
+    store: &Store,
+    monitor: &Monitor,
+    ofertas: &[OfertaPelando],
+    agora: DateTime<Utc>,
+    op: Opcoes,
+    rel: &mut Relatorio,
+) -> Result<(), ErroStore> {
+    let recentes = ofertas.iter().filter(|o| {
+        o.ativa && o.idade_min.is_none_or(|m| m <= IDADE_MAXIMA_BUSCA.num_minutes())
+    });
+    for o in recentes {
+        rel.posts_novos += 1;
+        let analise = analise_de_oferta(o);
+        let Some(mut d) = monitor.avaliar(&o.titulo, &analise) else { continue };
+        // Mesma oferta repostada no Pelando com outro id: dedupe pelo título.
+        d.chave = format!("produto:{}", titulo_dedup(&o.titulo));
+        let origem = format!("Pelando {}", o.url);
+        let (alerta, repetido) = if op.dry_run {
+            let ja_nesta = !rel.vistos_na_rodada.insert((d.monitor_id, d.chave.clone()));
+            (None, ja_nesta || store.ja_alertado(&d, agora)?)
+        } else {
+            let texto = format!("{}\n{} · {}", o.titulo, o.selo, o.loja.as_deref().unwrap_or("loja não informada"));
+            let ctx = Contexto { link: &o.url, origem: &origem, texto: &texto, agora };
+            let a = store.registrar_se_novo(&d, &ctx)?;
+            let repetido = a.is_none();
+            (a, repetido)
+        };
+        rel.achados.push(Achado { disparo: d, link: o.url.clone(), origem, texto: o.titulo.clone(), alerta, repetido });
+    }
+    Ok(())
+}
+
+/// Uma busca por monitor de produto que tem a opção ligada. Respeita descanso após bloqueio.
+pub fn varrer_buscas(store: &Store, cliente: &Cliente, agora: DateTime<Utc>, op: Opcoes) -> Result<Relatorio, ErroStore> {
+    let mut rel = Relatorio::default();
+    let descanso = store
+        .config(CHAVE_DESCANSO_PELANDO)?
+        .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
+        .map(|d| d.with_timezone(&Utc));
+    if descanso.is_some_and(|d| d > agora) {
+        rel.pulados.push("pelando".into());
+        return Ok(rel);
+    }
+    let monitores: Vec<(Monitor, String)> = store
+        .monitores_ativos()?
+        .into_iter()
+        .filter_map(|m| m.cfg().termo_de_busca().map(|t| (m, t)))
+        .take(MAX_BUSCAS_POR_RODADA)
+        .collect();
+    for (i, (m, termo)) in monitores.iter().enumerate() {
+        if i > 0 {
+            std::thread::sleep(PAUSA_ENTRE_BUSCAS);
+        }
+        match pelando::buscar(cliente, termo) {
+            Ok(ofertas) => {
+                processar_ofertas(store, m, &ofertas, agora, op, &mut rel)?;
+                rel.canais_ok.push(format!("pelando:{termo}"));
+            }
+            Err(e) => {
+                rel.falhas.push((format!("pelando:{termo}"), e.to_string()));
+                if e.bloqueio() {
+                    if !op.dry_run {
+                        store.definir_config(CHAVE_DESCANSO_PELANDO, &(agora + DESCANSO_BLOQUEIO).to_rfc3339())?;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    Ok(rel)
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -278,5 +376,101 @@ mod testes {
         }
         assert_eq!(rel.achados.len(), 2);
         assert_eq!(rel.alertas_novos().count(), 1);
+    }
+
+    fn oferta(id: &str, titulo: &str, preco: i64, loja: &str, idade: i64, ativa: bool) -> OfertaPelando {
+        OfertaPelando {
+            id: id.into(),
+            titulo: titulo.into(),
+            url: format!("https://www.pelando.com.br/d/{id}"),
+            preco: Some(Centavos(preco)),
+            selo: format!("R${}", preco / 100),
+            loja: Some(loja.into()),
+            idade_min: Some(idade),
+            ativa,
+        }
+    }
+
+    fn monitor_airfryer() -> (Store, Monitor) {
+        let s = Store::em_memoria().unwrap();
+        s.salvar_monitor(
+            &MonitorCfg {
+                nome: "Air fryer grande".into(),
+                casamento: CasamentoCfg {
+                    algum: vec!["air fryer".into(), "airfryer".into()],
+                    nenhum: vec!["papel".into(), "forma".into()],
+                    ..Default::default()
+                },
+                preco_max: Some(Centavos::de_reais(300)),
+                lojas: vec![Loja::Amazon, Loja::MercadoLivre],
+                ..Default::default()
+            },
+            agora(),
+        )
+        .unwrap();
+        let m = s.monitores_ativos().unwrap().remove(0);
+        (s, m)
+    }
+
+    #[test]
+    fn busca_aplica_as_mesmas_regras_do_monitor() {
+        let (s, m) = monitor_airfryer();
+        let ofertas = vec![
+            oferta("a", "Air Fryer Dako Inox 1700W", 22700, "Mercado Livre", 55, true), // bate
+            oferta("b", "Air Fryer Mondial 12L", 39900, "Magalu", 60, true),            // loja fora
+            oferta("c", "Air Fryer Philco 9,5L", 31400, "Amazon", 60, true),            // caro
+            oferta("d", "Papel Descartável Air Fryer", 2000, "Amazon", 60, true),       // termo proibido
+            oferta("e", "Air Fryer Britânia 4,2L", 17500, "Amazon", 60, false),        // expirada
+            oferta("f", "Air Fryer Elgin 4,2L", 18900, "Amazon", 20000, true),         // velha
+        ];
+        let mut rel = Relatorio::default();
+        processar_ofertas(&s, &m, &ofertas, agora(), Opcoes::default(), &mut rel).unwrap();
+        let novos: Vec<_> = rel.alertas_novos().map(|a| a.disparo.titulo.as_str()).collect();
+        assert_eq!(novos, ["Air Fryer Dako Inox 1700W"]);
+        assert_eq!(s.alertas_recentes(10).unwrap()[0].link, "https://www.pelando.com.br/d/a");
+        // a mesma busca de novo não alerta outra vez
+        let mut rel2 = Relatorio::default();
+        processar_ofertas(&s, &m, &ofertas, agora(), Opcoes::default(), &mut rel2).unwrap();
+        assert_eq!(rel2.alertas_novos().count(), 0);
+        // se o preço cair, alerta de novo
+        let mais_barata = vec![oferta("g", "Air Fryer Dako Inox 1700W", 19900, "Mercado Livre", 5, true)];
+        let mut rel3 = Relatorio::default();
+        processar_ofertas(&s, &m, &mais_barata, agora(), Opcoes::default(), &mut rel3).unwrap();
+        assert_eq!(rel3.alertas_novos().count(), 1);
+    }
+
+    #[test]
+    fn so_monitor_de_produto_com_opcao_ligada_busca() {
+        let mut cfg = MonitorCfg { nome: "Purificador até R$ 700".into(), ..Default::default() };
+        assert_eq!(cfg.termo_de_busca().as_deref(), Some("Purificador até R 700"));
+        cfg.casamento = CasamentoCfg {
+            algum: vec!["corength".into(), "domyos".into()],
+            todos: vec!["barra".into(), "re:porta|portal".into()],
+            ..Default::default()
+        };
+        assert_eq!(cfg.termo_de_busca().as_deref(), Some("barra corength"));
+        cfg.busca = " barra/domyos ".into();
+        assert_eq!(cfg.termo_de_busca().as_deref(), Some("barra domyos"));
+        cfg.buscar_lojas = false;
+        assert_eq!(cfg.termo_de_busca(), None);
+        let cupom = MonitorCfg { nome: "Cupons".into(), tipo: TipoMonitor::Cupom, ..Default::default() };
+        assert_eq!(cupom.termo_de_busca(), None);
+    }
+
+    #[test]
+    fn fixture_real_do_pelando_passa_pelo_motor() {
+        let html = include_str!("../../promo-fontes/tests/fixtures/pelando/busca_airfryer.html");
+        let ofertas = promo_fontes::pelando::ler_busca(html);
+        let (s, m) = monitor_airfryer();
+        let mut rel = Relatorio::default();
+        processar_ofertas(&s, &m, &ofertas, agora(), Opcoes { dry_run: true, ..Default::default() }, &mut rel).unwrap();
+        // todas as que bateram respeitam loja e preço máximo, e nada foi gravado no dry-run
+        assert!(!rel.achados.is_empty());
+        for a in &rel.achados {
+            assert!(matches!(a.disparo.loja, Some(Loja::Amazon | Loja::MercadoLivre)), "{:?}", a.disparo);
+            assert!(a.disparo.preco.unwrap() <= Centavos::de_reais(300));
+            assert!(!a.disparo.titulo.to_lowercase().contains("papel"));
+        }
+        assert!(s.alertas_recentes(10).unwrap().is_empty());
     }
 }

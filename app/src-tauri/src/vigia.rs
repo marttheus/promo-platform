@@ -40,6 +40,35 @@ pub struct Status {
     pub canais_ok: usize,
     pub falhas: Vec<(String, String)>,
     pub novos_na_ultima: usize,
+    /// Busca nas lojas (via Pelando).
+    pub busca_ativa: bool,
+    pub busca_intervalo_min: u64,
+    pub busca_ultima: Option<DateTime<Utc>>,
+}
+
+/// Canais do Telegram usam o cliente de sempre; a busca nas lojas se identifica como o app.
+pub struct Clientes {
+    pub telegram: Cliente,
+    pub lojas: Cliente,
+}
+
+pub const BUSCA_INTERVALO_PADRAO_MIN: u64 = 30;
+pub const BUSCA_INTERVALO_MIN: u64 = 15;
+pub const BUSCA_INTERVALO_MAX: u64 = 24 * 60;
+
+/// Busca nas lojas ligada? Padrão: sim.
+pub fn busca_lojas(store: &Store) -> bool {
+    store.config("busca_lojas").ok().flatten().as_deref() != Some("0")
+}
+
+pub fn busca_intervalo_min(store: &Store) -> u64 {
+    store
+        .config("busca_intervalo_min")
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(BUSCA_INTERVALO_PADRAO_MIN)
+        .clamp(BUSCA_INTERVALO_MIN, BUSCA_INTERVALO_MAX)
 }
 
 pub struct Controle {
@@ -101,13 +130,17 @@ pub fn iniciar(app: AppHandle, db: PathBuf) -> Result<Controle, promo_store::Err
     std::thread::Builder::new()
         .name("vigia".into())
         .spawn(move || {
-            let cliente = Cliente::default();
+            let clientes = Clientes { telegram: Cliente::default(), lojas: Cliente::identificado() };
+            let mut ultima_busca: Option<Instant> = None;
             let mut proxima = Instant::now() + ATRASO_INICIAL;
             loop {
                 let pausado = pausado(&store);
                 let intervalo = Duration::from_secs(intervalo_min(&store) * 60);
                 proxima = proxima.min(Instant::now() + intervalo);
+                let (busca_ativa, busca_int) = (busca_lojas(&store), busca_intervalo_min(&store));
                 atualizar(&app, &st, |s| {
+                    s.busca_ativa = busca_ativa;
+                    s.busca_intervalo_min = busca_int;
                     s.pausado = pausado;
                     s.intervalo_min = intervalo.as_secs() / 60;
                     s.proxima = (!pausado).then(|| Utc::now() + (proxima - Instant::now().min(proxima)));
@@ -122,7 +155,7 @@ pub fn iniciar(app: AppHandle, db: PathBuf) -> Result<Controle, promo_store::Err
                 if pausado && !manual {
                     continue;
                 }
-                rodada(&app, &st, &store, &cliente);
+                rodada(&app, &st, &store, &clientes, manual, &mut ultima_busca);
             }
         })
         .expect("criar a thread do vigia");
@@ -138,42 +171,62 @@ fn atualizar(app: &AppHandle, st: &Mutex<Status>, f: impl FnOnce(&mut Status)) {
     let _ = app.emit("status", &copia);
 }
 
-fn rodada(app: &AppHandle, st: &Mutex<Status>, store: &Store, cliente: &Cliente) {
+/// Uma rodada: canais sempre; busca nas lojas se ligada e se já passou o intervalo dela
+/// (ou se foi pedida na mão). Notifica tudo que for novo junto.
+fn rodada(app: &AppHandle, st: &Mutex<Status>, store: &Store, clientes: &Clientes, manual: bool, ultima_busca: &mut Option<Instant>) {
     atualizar(app, st, |s| s.rodando = true);
-    if store.listar_canais().map(|c| c.is_empty()).unwrap_or(true) {
-        atualizar(app, st, |s| {
-            s.rodando = false;
-            s.resumo = "nenhum canal cadastrado".into();
-        });
-        return;
-    }
     let agora = Utc::now();
-    match varrer_telegram(store, cliente, agora, Opcoes::default()) {
-        Ok(rel) => {
-            let novos: Vec<&Achado> = rel.alertas_novos().collect();
-            let som = som(store);
-            for (titulo, corpo) in notificacoes(&novos) {
-                notificar(app, &titulo, &corpo, som.as_deref());
-            }
-            if !novos.is_empty() {
-                let _ = app.emit("alertas-novos", novos.len());
-            }
-            crate::dica_bandeja(app, novos.len());
-            atualizar(app, st, |s| {
-                s.rodando = false;
-                s.ultima = Some(agora);
-                s.canais_ok = rel.canais_ok.len();
-                s.falhas = rel.falhas.clone();
-                s.novos_na_ultima = novos.len();
-                s.resumo = rel.resumo();
-            });
+    let mut rels = Vec::new();
+    let mut erros = Vec::new();
+    let tem_canais = store.listar_canais().map(|c| !c.is_empty()).unwrap_or(false);
+    if tem_canais {
+        match varrer_telegram(store, &clientes.telegram, agora, Opcoes::default()) {
+            Ok(r) => rels.push(r),
+            Err(e) => erros.push(format!("erro no banco: {e}")),
         }
-        Err(e) => atualizar(app, st, |s| {
-            s.rodando = false;
-            s.ultima = Some(agora);
-            s.resumo = format!("erro no banco: {e}");
-        }),
     }
+    let busca_cfg = busca_lojas(store);
+    let intervalo = Duration::from_secs(busca_intervalo_min(store) * 60);
+    let vez_da_busca = busca_cfg && (manual || ultima_busca.is_none_or(|t| t.elapsed() >= intervalo));
+    let mut buscou = false;
+    if vez_da_busca {
+        *ultima_busca = Some(Instant::now());
+        buscou = true;
+        match promo_motor::varrer_buscas(store, &clientes.lojas, agora, Opcoes::default()) {
+            Ok(r) => rels.push(r),
+            Err(e) => erros.push(format!("erro no banco: {e}")),
+        }
+    }
+
+    let novos: Vec<&Achado> = rels.iter().flat_map(|r| r.alertas_novos()).collect();
+    let som = som(store);
+    for (titulo, corpo) in notificacoes(&novos) {
+        notificar(app, &titulo, &corpo, som.as_deref());
+    }
+    if !novos.is_empty() {
+        let _ = app.emit("alertas-novos", novos.len());
+    }
+    crate::dica_bandeja(app, novos.len());
+    let n_novos = novos.len();
+    let canais_ok = rels.first().filter(|_| tem_canais).map_or(0, |r| r.canais_ok.len());
+    let falhas: Vec<(String, String)> = rels.iter().flat_map(|r| r.falhas.clone()).collect();
+    let mut resumo: Vec<String> = rels.iter().map(|r| r.resumo()).collect();
+    resumo.extend(erros);
+    if !tem_canais && !buscou {
+        resumo.push("nenhum canal cadastrado".into());
+    }
+    atualizar(app, st, |s| {
+        s.rodando = false;
+        s.ultima = Some(agora);
+        s.canais_ok = canais_ok;
+        s.falhas = falhas;
+        s.novos_na_ultima = n_novos;
+        s.resumo = resumo.join(" || ");
+        if buscou {
+            s.busca_ultima = Some(agora);
+        }
+        s.busca_ativa = busca_cfg;
+    });
 }
 
 fn cortar(s: &str, max: usize) -> String {

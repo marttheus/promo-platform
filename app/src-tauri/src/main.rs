@@ -143,6 +143,9 @@ fn main() {
             comandos::definir_intervalo,
             comandos::definir_inicio_windows,
             comandos::definir_som,
+            comandos::definir_busca_lojas,
+            comandos::previa_busca,
+            comandos::buscas_dos_monitores,
             comandos::testar_alerta,
         ])
         .run(tauri::generate_context!())

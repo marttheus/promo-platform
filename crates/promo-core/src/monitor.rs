@@ -46,10 +46,43 @@ pub struct MonitorCfg {
     pub avisar_horario_marcado: bool,
     #[serde(default)]
     pub nota: String,
+    /// Monitor de produto: buscar também nas lojas (via Pelando) além dos canais.
+    #[serde(default = "verdadeiro")]
+    pub buscar_lojas: bool,
+    /// Texto da busca nas lojas; vazio = o nome do monitor.
+    #[serde(default)]
+    pub busca: String,
 }
 
 fn verdadeiro() -> bool {
     true
+}
+
+impl MonitorCfg {
+    /// O que buscar nas lojas, se este monitor busca: só produto, ativo e com a opção ligada.
+    /// Sem texto próprio, usa os termos ("todos" + o primeiro de "algum"); regex fica de fora.
+    pub fn termo_de_busca(&self) -> Option<String> {
+        if self.tipo != TipoMonitor::Produto || !self.ativo || !self.buscar_lojas {
+            return None;
+        }
+        let bruto = if !self.busca.trim().is_empty() {
+            self.busca.clone()
+        } else {
+            let termo = |t: &String| (!t.starts_with("re:")).then(|| t.trim_end_matches('!').to_string());
+            let mut partes: Vec<String> = self.casamento.todos.iter().filter_map(termo).collect();
+            partes.extend(self.casamento.algum.iter().filter_map(termo).take(1));
+            if partes.is_empty() { self.nome.clone() } else { partes.join(" ") }
+        };
+        // Só letras, números e hífen: "/" e "$" quebram a URL de busca.
+        let limpo: String = bruto
+            .chars()
+            .map(|c| if c.is_alphanumeric() || c == '-' { c } else { ' ' })
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        (!limpo.is_empty()).then(|| limpo.chars().take(100).collect())
+    }
 }
 
 impl Default for MonitorCfg {
@@ -67,6 +100,8 @@ impl Default for MonitorCfg {
             lojas: Vec::new(),
             avisar_horario_marcado: true,
             nota: String::new(),
+            buscar_lojas: true,
+            busca: String::new(),
         }
     }
 }

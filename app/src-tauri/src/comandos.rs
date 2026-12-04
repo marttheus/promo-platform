@@ -50,6 +50,14 @@ pub struct MonitorForm {
     pub avisar_horario_marcado: bool,
     #[serde(default)]
     pub nota: String,
+    #[serde(default = "sim")]
+    pub buscar_lojas: bool,
+    #[serde(default)]
+    pub busca: String,
+}
+
+fn sim() -> bool {
+    true
 }
 
 /// Separa termos por vírgula ou quebra de linha.
@@ -94,6 +102,8 @@ impl MonitorForm {
             lojas: self.lojas,
             avisar_horario_marcado: self.avisar_horario_marcado,
             nota: self.nota.trim().to_string(),
+            buscar_lojas: self.buscar_lojas,
+            busca: self.busca.trim().chars().take(100).collect(),
         })
     }
 }
@@ -392,6 +402,39 @@ pub fn status(app: AppHandle, estado: State<Estado>) -> StatusView {
 }
 
 #[tauri::command]
+pub fn definir_busca_lojas(estado: State<Estado>, ligada: bool, intervalo_min: u64) -> R<()> {
+    if !(vigia::BUSCA_INTERVALO_MIN..=vigia::BUSCA_INTERVALO_MAX).contains(&intervalo_min) {
+        return Err(format!(
+            "intervalo da busca: use de {} a {} minutos",
+            vigia::BUSCA_INTERVALO_MIN,
+            vigia::BUSCA_INTERVALO_MAX
+        ));
+    }
+    let s = store!(estado);
+    s.definir_config("busca_lojas", if ligada { "1" } else { "0" }).map_err(txt)?;
+    s.definir_config("busca_intervalo_min", &intervalo_min.to_string()).map_err(txt)?;
+    estado.vigia.enviar(Ordem::Recarregar);
+    Ok(())
+}
+
+/// Termo buscado nas lojas por monitor (só os que buscam).
+#[tauri::command]
+pub fn buscas_dos_monitores(estado: State<Estado>) -> R<Vec<(i64, String)>> {
+    Ok(store!(estado)
+        .listar_monitores()
+        .map_err(txt)?
+        .into_iter()
+        .filter_map(|m| m.termo_de_busca().map(|t| (m.id, t)))
+        .collect())
+}
+
+/// Texto que será buscado nas lojas para este formulário (para mostrar na janela).
+#[tauri::command]
+pub fn previa_busca(form: MonitorForm) -> Option<String> {
+    form.para_cfg().ok()?.termo_de_busca()
+}
+
+#[tauri::command]
 pub fn definir_som(estado: State<Estado>, som: String) -> R<()> {
     if som != vigia::SEM_SOM && !vigia::SONS.contains(&som.as_str()) {
         return Err(format!("som desconhecido: {som}"));
@@ -457,6 +500,8 @@ mod testes {
             lojas: vec![Loja::Amazon],
             avisar_horario_marcado: true,
             nota: String::new(),
+            buscar_lojas: true,
+            busca: String::new(),
         }
     }
 

@@ -78,6 +78,15 @@
         <p class="ajuda">Banco de dados: <code id="aj-banco"></code></p>
       </div>
 
+      <h2 class="sub">Busca nas lojas</h2>
+      <div class="cartao ajustes">
+        <p class="ajuda">Além dos canais, procura o produto de cada monitor nas ofertas do Pelando, que reúne
+          Amazon, Mercado Livre, Magalu, Shopee, KaBuM e outras. Grátis e sem IA. As lojas em si não são
+          consultadas direto: elas proíbem robôs ou só liberam por API de parceiro.</p>
+        <label class="check"><input id="aj-busca" type="checkbox"> Buscar nas lojas</label>
+        <label>Buscar a cada <input id="aj-busca-int" type="number" min="15" max="1440" step="5"> minutos</label>
+      </div>
+
       <h2 class="sub">Pesquisa de preço com IA <span class="chip">opcional</span></h2>
       <div class="cartao ajustes">
         <p class="ajuda">Sugere um preço-alvo pesquisando o histórico de preço na web, com as fontes. Usa o
@@ -113,6 +122,11 @@
       <div class="grade so-produto">
         <label>Preço máximo (R$) <input name="preco_max" inputmode="decimal" placeholder="239,90"></label>
         <label>Desconto mínimo (%) <input name="desconto_min_pct" type="number" min="1" max="99"></label>
+      </div>
+      <div class="so-produto busca-lojas">
+        <label class="check"><input name="buscar_lojas" type="checkbox" checked> Buscar também nas lojas (Amazon, Mercado Livre, Magalu… via Pelando)</label>
+        <label>Buscar por <input name="busca" maxlength="100" placeholder="vazio = usa os termos"></label>
+        <p id="previa-busca" class="ajuda"></p>
       </div>
       <div class="so-produto ia">
         <div class="linha-ia">

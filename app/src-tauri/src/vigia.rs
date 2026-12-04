@@ -11,16 +11,14 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use crate::popup;
 use tauri::{AppHandle, Emitter};
-use tauri_plugin_notification::NotificationExt;
 
 pub const INTERVALO_PADRAO_MIN: u64 = 2;
 pub const INTERVALO_MIN: u64 = 1;
 pub const INTERVALO_MAX: u64 = 60;
 /// Espera antes da primeira varredura, para a janela abrir sem disputar a rede.
 const ATRASO_INICIAL: Duration = Duration::from_secs(5);
-/// Notificações individuais por rodada; o resto vira um resumo.
-pub const MAX_NOTIFICACOES: usize = 3;
 
 pub enum Ordem {
     /// Varre agora (mesmo pausado).
@@ -86,26 +84,13 @@ impl Controle {
     }
 }
 
-/// Sons de notificação do Windows. Sem som escolhido o toast sai mudo, então o padrão é "Default".
-pub const SONS: [&str; 5] = ["Default", "IM", "Mail", "Reminder", "SMS"];
-pub const SEM_SOM: &str = "nenhum";
-
-/// Som configurado; `None` = sem som.
+/// Som configurado para o pop-up; `None` = sem som. Padrão: o primeiro ("plim").
 pub fn som(store: &Store) -> Option<String> {
     match store.config("som_alerta").ok().flatten() {
-        Some(s) if s == SEM_SOM => None,
-        Some(s) if SONS.contains(&s.as_str()) => Some(s),
-        _ => Some(SONS[0].to_string()),
+        Some(s) if s == popup::SEM_SOM => None,
+        Some(s) if popup::SONS.iter().any(|(n, _)| *n == s) => Some(s),
+        _ => Some(popup::SONS[0].0.to_string()),
     }
-}
-
-/// Mostra um pop-up do Windows com o som escolhido.
-pub fn notificar(app: &AppHandle, titulo: &str, corpo: &str, som: Option<&str>) {
-    let mut b = app.notification().builder().title(titulo).body(corpo);
-    if let Some(s) = som {
-        b = b.sound(s);
-    }
-    let _ = b.show();
 }
 
 pub fn pausado(store: &Store) -> bool {
@@ -199,11 +184,11 @@ fn rodada(app: &AppHandle, st: &Mutex<Status>, store: &Store, clientes: &Cliente
     }
 
     let novos: Vec<&Achado> = rels.iter().flat_map(|r| r.alertas_novos()).collect();
-    let som = som(store);
-    for (titulo, corpo) in notificacoes(&novos) {
-        notificar(app, &titulo, &corpo, som.as_deref());
-    }
     if !novos.is_empty() {
+        popup::mostrar(app, novos.iter().map(|a| popup::item_de(a)).collect());
+        if let Some(s) = som(store) {
+            popup::tocar(&s);
+        }
         let _ = app.emit("alertas-novos", novos.len());
     }
     crate::dica_bandeja(app, novos.len());
@@ -227,91 +212,4 @@ fn rodada(app: &AppHandle, st: &Mutex<Status>, store: &Store, clientes: &Cliente
         }
         s.busca_ativa = busca_cfg;
     });
-}
-
-fn cortar(s: &str, max: usize) -> String {
-    let s = s.trim();
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let mut c: String = s.chars().take(max - 1).collect();
-    c.push('…');
-    c
-}
-
-/// (título, corpo) de cada notificação. Até [`MAX_NOTIFICACOES`]; passando disso,
-/// as primeiras viram notificações e o resto um resumo, para não soterrar a tela.
-pub fn notificacoes(novos: &[&Achado]) -> Vec<(String, String)> {
-    let individual = |a: &Achado| {
-        let d = &a.disparo;
-        let preco = d.preco.map(|p| format!("{p} · ")).unwrap_or_default();
-        let loja = d.loja.map(|l| format!(" · {}", l.nome())).unwrap_or_default();
-        (cortar(&d.titulo, 70), cortar(&format!("{preco}{}{loja}", d.motivo), 180))
-    };
-    if novos.len() <= MAX_NOTIFICACOES {
-        return novos.iter().map(|a| individual(a)).collect();
-    }
-    let mostrados = MAX_NOTIFICACOES - 1;
-    let mut v: Vec<_> = novos[..mostrados].iter().map(|a| individual(a)).collect();
-    let resto = &novos[mostrados..];
-    let nomes: Vec<String> = resto.iter().take(4).map(|a| cortar(&a.disparo.titulo, 40)).collect();
-    v.push((format!("Mais {} alertas novos", resto.len()), cortar(&nomes.join(" · "), 180)));
-    v
-}
-
-#[cfg(test)]
-mod testes {
-    use super::*;
-    use promo_core::{Centavos, Disparo, Loja};
-
-    fn achado(titulo: &str) -> Achado {
-        Achado {
-            disparo: Disparo {
-                monitor_id: 1,
-                chave: format!("produto:{titulo}"),
-                preco: Some(Centavos(22990)),
-                titulo: titulo.into(),
-                motivo: "preço efetivo ≤ R$ 240,00".into(),
-                loja: Some(Loja::Amazon),
-            },
-            link: "https://amzn.to/x".into(),
-            origem: "@canal".into(),
-            texto: titulo.into(),
-            alerta: None,
-            repetido: false,
-        }
-    }
-
-    #[test]
-    fn ate_tres_vao_individuais() {
-        let a = [achado("Barra Domyos"), achado("Purificador")];
-        let refs: Vec<_> = a.iter().collect();
-        let n = notificacoes(&refs);
-        assert_eq!(n.len(), 2);
-        assert_eq!(n[0].0, "Barra Domyos");
-        assert_eq!(n[0].1, "R$ 229,90 · preço efetivo ≤ R$ 240,00 · Amazon");
-    }
-
-    #[test]
-    fn muitos_viram_resumo() {
-        let a: Vec<_> = (1..=7).map(|i| achado(&format!("Item {i}"))).collect();
-        let refs: Vec<_> = a.iter().collect();
-        let n = notificacoes(&refs);
-        assert_eq!(n.len(), MAX_NOTIFICACOES);
-        assert_eq!(n[2].0, "Mais 5 alertas novos");
-        assert_eq!(n[2].1, "Item 3 · Item 4 · Item 5 · Item 6");
-    }
-
-    #[test]
-    fn nada_novo_nada_de_notificacao() {
-        assert!(notificacoes(&[]).is_empty());
-    }
-
-    #[test]
-    fn corta_texto_longo_sem_quebrar_utf8() {
-        let s = "ç".repeat(100);
-        let c = cortar(&s, 10);
-        assert_eq!(c.chars().count(), 10);
-        assert!(c.ends_with('…'));
-    }
 }

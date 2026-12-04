@@ -30,7 +30,7 @@
         <button id="btn-vistos" class="sec" type="button">Marcar todos como vistos</button>
       </div>
       <ul id="lista-alertas" class="lista"></ul>
-      <p id="vazio-alertas" class="vazio" hidden>Nenhum alerta ainda. Quando um monitor bater, ele aparece aqui e numa notificação do Windows.</p>
+      <p id="vazio-alertas" class="vazio" hidden>Nenhum alerta ainda. Quando um monitor bater, ele aparece aqui e num pop-up no canto da tela.</p>
     </section>
 
     <section id="aba-monitores" class="aba" role="tabpanel" hidden>
@@ -64,11 +64,8 @@
         <div class="linha-ia">
           <label>Som do alerta
             <select id="aj-som">
-              <option value="Default">Padrão do Windows</option>
-              <option value="IM">Mensagem</option>
-              <option value="Mail">E-mail</option>
-              <option value="Reminder">Lembrete</option>
-              <option value="SMS">SMS</option>
+              <option value="plim">Plim</option>
+              <option value="sino">Sino</option>
               <option value="nenhum">Sem som</option>
             </select>
           </label>

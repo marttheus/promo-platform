@@ -1,9 +1,10 @@
 //! Promo: monitor pessoal de promoções na bandeja do Windows.
-//! Fecha para a bandeja; avisa por notificação quando um monitor bate.
+//! Fecha para a bandeja; avisa com um pop-up próprio no canto da tela quando um monitor bate.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod comandos;
+mod popup;
 mod vigia;
 
 use promo_store::Store;
@@ -25,7 +26,7 @@ pub struct Estado {
 
 struct ItemPausa(CheckMenuItem<Wry>);
 
-fn mostrar(app: &AppHandle) {
+pub fn mostrar(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -92,13 +93,13 @@ fn main() {
     let banco = promo_store::caminho_padrao();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| mostrar(app)))
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![ARG_MINIMIZADO]),
         ))
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
+            app.manage(popup::FilaPopup::default());
             let store = Store::abrir(&banco)?;
             store.semear_canais_iniciais()?;
             let pausado = vigia::pausado(&store);
@@ -147,6 +148,10 @@ fn main() {
             comandos::previa_busca,
             comandos::buscas_dos_monitores,
             comandos::testar_alerta,
+            comandos::conteudo_popup,
+            comandos::posicionar_popup,
+            comandos::fechar_popup,
+            comandos::mostrar_janela,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o app");

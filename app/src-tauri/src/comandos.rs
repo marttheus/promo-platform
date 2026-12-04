@@ -2,6 +2,7 @@
 //! valores em reais, termos, canais, links.
 
 use crate::Estado;
+use crate::popup;
 use crate::vigia::{self, Ordem, Status};
 use chrono::{DateTime, Utc};
 use promo_core::{Centavos, Loja, MonitorCfg, TipoMonitor, termos::CasamentoCfg};
@@ -397,7 +398,7 @@ pub fn status(app: AppHandle, estado: State<Estado>) -> StatusView {
             .lock()
             .ok()
             .and_then(|s| vigia::som(&s))
-            .unwrap_or_else(|| vigia::SEM_SOM.to_string()),
+            .unwrap_or_else(|| popup::SEM_SOM.to_string()),
     }
 }
 
@@ -436,18 +437,53 @@ pub fn previa_busca(form: MonitorForm) -> Option<String> {
 
 #[tauri::command]
 pub fn definir_som(estado: State<Estado>, som: String) -> R<()> {
-    if som != vigia::SEM_SOM && !vigia::SONS.contains(&som.as_str()) {
+    if som != popup::SEM_SOM && !popup::SONS.iter().any(|(n, _)| *n == som) {
         return Err(format!("som desconhecido: {som}"));
     }
     store!(estado).definir_config("som_alerta", &som).map_err(txt)
 }
 
-/// Mostra um alerta de exemplo com o som atual.
+/// Mostra um alerta de exemplo no pop-up, com o som atual. Assíncrono: criar janela
+/// dentro de comando síncrono trava no Windows.
 #[tauri::command]
-pub fn testar_alerta(app: AppHandle, estado: State<Estado>) -> R<()> {
+pub async fn testar_alerta(app: AppHandle, estado: State<'_, Estado>) -> R<()> {
     let som = vigia::som(&*store!(estado));
-    vigia::notificar(&app, "Promo: alerta de teste", "R$ 229,90 · é assim que um alerta aparece", som.as_deref());
+    popup::mostrar(
+        &app,
+        vec![popup::ItemPopup {
+            titulo: "Alerta de teste: é assim que um alerta aparece".into(),
+            preco: Some("R$ 229,90".into()),
+            detalhe: "preço efetivo ≤ R$ 240,00 · Amazon".into(),
+            link: String::new(),
+        }],
+    );
+    if let Some(s) = som {
+        popup::tocar(&s);
+    }
     Ok(())
+}
+
+/// O que o pop-up deve mostrar agora (a página pede ao abrir).
+#[tauri::command]
+pub fn conteudo_popup(fila: State<popup::FilaPopup>) -> popup::ConteudoPopup {
+    fila.0.lock().map(|c| c.clone()).unwrap_or_default()
+}
+
+/// A página do pop-up mediu a própria altura: ajusta, põe no canto e mostra.
+#[tauri::command]
+pub fn posicionar_popup(app: AppHandle, altura: f64) -> R<()> {
+    popup::posicionar(&app, altura).map_err(txt)
+}
+
+#[tauri::command]
+pub fn fechar_popup(app: AppHandle) {
+    popup::fechar(&app);
+}
+
+/// Traz a janela principal (o pop-up chama ao clicar em "ver todos").
+#[tauri::command]
+pub fn mostrar_janela(app: AppHandle) {
+    crate::mostrar(&app);
 }
 
 #[tauri::command]

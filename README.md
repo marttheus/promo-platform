@@ -60,7 +60,7 @@ Rust (edition 2024) + Tauri 2. Workspace:
 | `promo-motor` | uma rodada: lê, avalia, grava só o que é novo |
 | `promo-ia` | `claude -p` com JSON Schema e validação da resposta |
 | `promo-cli` | `promo scan telegram --dry-run`, `promo monitor add`, `promo ia preco`… |
-| `app/src-tauri` | app de bandeja (vigia, notificações, janela) |
+| `app/src-tauri` | app de bandeja (vigia, pop-up com som, janela) |
 
 ```powershell
 cargo test --workspace

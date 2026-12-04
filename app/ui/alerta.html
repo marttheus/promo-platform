@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Promo — alerta</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="alerta.css">
+</head>
+<body class="popup">
+  <header class="popup-topo">
+    <span class="logo" aria-hidden="true">%</span>
+    <strong>Promo encontrou</strong>
+    <button id="fechar" class="popup-x" type="button" aria-label="Fechar">✕</button>
+  </header>
+  <ul id="itens" class="popup-itens" aria-live="polite"></ul>
+  <button id="mais" class="popup-mais" type="button" hidden></button>
+  <div id="tempo" class="popup-tempo" aria-hidden="true"></div>
+  <script src="alerta.js"></script>
+</body>
+</html>

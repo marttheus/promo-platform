@@ -87,6 +87,13 @@
         <label>Preço máximo (R$) <input name="preco_max" inputmode="decimal" placeholder="239,90"></label>
         <label>Desconto mínimo (%) <input name="desconto_min_pct" type="number" min="1" max="99"></label>
       </div>
+      <div class="so-produto ia">
+        <div class="linha-ia">
+          <button type="button" class="sec" id="btn-ia">Pesquisar preço-alvo com IA</button>
+          <span id="ia-estado" class="meta">Usa o Claude Code da sua assinatura; leva alguns minutos.</span>
+        </div>
+        <div id="ia-resultado" class="cartao ia-resultado" hidden></div>
+      </div>
       <div class="grade so-cupom" hidden>
         <label>Cupom de pelo menos (R$) <input name="cupom_min_reais" inputmode="decimal" placeholder="100"></label>
         <label>ou de pelo menos (%) <input name="cupom_min_pct" type="number" min="1" max="99"></label>

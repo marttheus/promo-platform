@@ -11,6 +11,7 @@ anyhow = "1.0.105"
 chrono = { version = "0.4.45", features = ["serde"] }
 promo-core = { version = "0.1.0", path = "../../crates/promo-core" }
 promo-fontes = { version = "0.1.0", path = "../../crates/promo-fontes" }
+promo-ia = { version = "0.1.0", path = "../../crates/promo-ia" }
 promo-motor = { version = "0.1.0", path = "../../crates/promo-motor" }
 promo-store = { version = "0.1.0", path = "../../crates/promo-store" }
 serde = { version = "1.0.229", features = ["derive"] }

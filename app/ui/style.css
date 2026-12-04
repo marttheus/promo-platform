@@ -161,3 +161,9 @@ fieldset.tipo { display: flex; gap: 18px; }
 
 [hidden] { display: none !important; }
 .espaco { flex: 1; }
+
+.linha-ia { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ia-resultado { margin-top: 8px; display: grid; gap: 6px; background: var(--marca-fundo); }
+.ia-resultado .alvo { font-size: 17px; font-weight: 700; color: var(--marca-forte); }
+.ia-resultado ul { margin: 0; padding-left: 18px; }
+.ia-resultado a { color: var(--marca-forte); cursor: pointer; text-decoration: underline; }

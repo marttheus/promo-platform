@@ -188,8 +188,12 @@ function descreverMonitor(m) {
   return partes.join(" · ");
 }
 
+let pesquisaAplicada = new Map(); // monitor_id -> pesquisa aplicada mais recente
+
 async function carregarMonitores() {
-  const lista = await chamar("listar_monitores");
+  const [lista, pesqs] = await Promise.all([chamar("listar_monitores"), chamar("pesquisas", { monitorId: null })]);
+  pesquisaAplicada = new Map();
+  for (const p of pesqs) if (p.aplicada && p.monitor_id != null && !pesquisaAplicada.has(p.monitor_id)) pesquisaAplicada.set(p.monitor_id, p);
   $("#lista-monitores").replaceChildren(
     ...lista.map((m) =>
       el(
@@ -200,7 +204,8 @@ async function carregarMonitores() {
           { class: "corpo" },
           el("div", {}, el("span", { class: "chip", text: m.tipo === "cupom" ? "Cupom" : "Produto" }), el("span", { class: "nome", text: m.nome })),
           el("div", { class: "meta", text: descreverMonitor(m) }),
-          m.nota ? el("div", { class: "meta", text: m.nota }) : null
+          m.nota ? el("div", { class: "meta", text: m.nota }) : null,
+          origemAlvo(m)
         ),
         el(
           "div",
@@ -227,6 +232,14 @@ async function carregarMonitores() {
   );
   $("#vazio-monitores").hidden = lista.length > 0;
 }
+
+function origemAlvo(m) {
+  const p = pesquisaAplicada.get(m.id);
+  if (!p || p.preco_alvo !== m.preco_max) return null;
+  return el("div", { class: "meta", text: `alvo pesquisado pela IA em ${hora(p.criado_em)} · confiança ${nomeConfianca[p.confianca]} · ${p.fontes.length} fonte(s)` });
+}
+
+const nomeConfianca = { baixa: "baixa", media: "média", alta: "alta" };
 
 const formM = $("#form-monitor");
 const dlg = $("#dlg-monitor");
@@ -257,6 +270,9 @@ function abrirMonitor(m) {
   f.nota.value = m?.nota ?? "";
   f.ativo.checked = m?.ativo ?? true;
   for (const c of formM.querySelectorAll("[name=loja]")) c.checked = !!m?.lojas.includes(c.value);
+  pesquisaUsada = null;
+  $("#ia-resultado").hidden = true;
+  $("#ia-estado").textContent = "Usa o Claude Code da sua assinatura; leva alguns minutos.";
   ajustarTipo();
   dlg.showModal();
   f.nome.focus();
@@ -285,7 +301,10 @@ formM.addEventListener("submit", async (ev) => {
     nota: f.nota.value,
   };
   try {
-    await invoke("salvar_monitor", { form });
+    const id = await invoke("salvar_monitor", { form });
+    if (pesquisaUsada && Centavos(f.preco_max.value) === pesquisaUsada.preco_alvo) {
+      await invoke("aplicar_pesquisa", { pesquisaId: pesquisaUsada.id, monitorId: id });
+    }
     dlg.close();
     aviso("Monitor salvo");
     await carregarMonitores();
@@ -296,6 +315,94 @@ formM.addEventListener("submit", async (ev) => {
     p.scrollIntoView({ block: "nearest" });
   }
 });
+// ---------- pesquisa de preço com IA ----------
+
+let pesquisaUsada = null;
+let pesquisando = false;
+
+// Só para comparar com o alvo da pesquisa; a validação de verdade é no Rust.
+function Centavos(txt) {
+  const t = txt.replace(/R\$|\s/g, "").replace(/\./g, "").replace(",", ".");
+  const n = Number(t);
+  return t && Number.isFinite(n) ? Math.round(n * 100) : null;
+}
+
+function produtoDoForm() {
+  const f = formM.elements;
+  const termos = [f.todos.value, f.algum.value]
+    .join(",")
+    .split(",")
+    .map((t) => t.trim().replace(/!$/, ""))
+    .filter((t) => t && !t.startsWith("re:"));
+  return termos.length ? `${f.nome.value.trim()} (${termos.join(", ")})` : f.nome.value.trim();
+}
+
+function mostrarPesquisa(p) {
+  const caixa = $("#ia-resultado");
+  const extra = [
+    p.menor_visto != null ? `menor visto ${reais(p.menor_visto)}` : null,
+    p.preco_tipico != null ? `típico ${reais(p.preco_tipico)}` : null,
+    `confiança ${nomeConfianca[p.confianca]}`,
+    p.custo_usd != null ? `custo US$ ${p.custo_usd.toFixed(2)}` : null,
+  ].filter(Boolean);
+  caixa.replaceChildren(
+    el("div", {}, el("span", { class: "alvo", text: `Alvo sugerido: ${reais(p.preco_alvo)}` })),
+    el("div", { class: "meta", text: extra.join(" · ") }),
+    el("div", { text: p.justificativa }),
+    el(
+      "ul",
+      {},
+      p.fontes.map((fo) =>
+        el(
+          "li",
+          {},
+          el("a", { onclick: () => chamar("abrir_link", { url: fo.url }), text: fo.descricao || fo.url }),
+          el("span", { class: "meta", text: [fo.preco != null ? ` ${reais(fo.preco)}` : "", fo.quando ? ` (${fo.quando})` : ""].join("") })
+        )
+      )
+    ),
+    el("div", {},
+      el("button", {
+        type: "button",
+        text: `Usar ${reais(p.preco_alvo)} como preço máximo`,
+        onclick: () => {
+          formM.elements.preco_max.value = reaisCampo(p.preco_alvo);
+          pesquisaUsada = p;
+          aviso("Alvo preenchido: salve o monitor para gravar");
+        },
+      })
+    )
+  );
+  caixa.hidden = false;
+}
+
+$("#btn-ia").addEventListener("click", async () => {
+  if (pesquisando) return;
+  const produto = produtoDoForm();
+  if (!produto) {
+    aviso("Dê um nome ao monitor primeiro", true);
+    return;
+  }
+  const botao = $("#btn-ia");
+  const estado = $("#ia-estado");
+  pesquisando = true;
+  botao.disabled = true;
+  const inicio = Date.now();
+  const relogio = setInterval(() => (estado.textContent = `Pesquisando "${produto}"… ${Math.round((Date.now() - inicio) / 1000)}s`), 1000);
+  try {
+    const id = Number(formM.elements.id.value) || null;
+    const p = await invoke("pesquisar_preco", { produto, detalhes: formM.elements.nota.value, monitorId: id });
+    estado.textContent = "Pesquisa gravada. Confira as fontes antes de usar o alvo.";
+    mostrarPesquisa(p);
+  } catch (e) {
+    estado.textContent = String(e);
+  } finally {
+    clearInterval(relogio);
+    pesquisando = false;
+    botao.disabled = false;
+  }
+});
+
 $("#btn-cancelar").addEventListener("click", () => dlg.close());
 $("#btn-novo-monitor").addEventListener("click", () => abrirMonitor(null));
 

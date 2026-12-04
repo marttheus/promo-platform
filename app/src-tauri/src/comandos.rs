@@ -138,6 +138,74 @@ pub fn lojas() -> Vec<LojaView> {
     Loja::TODAS.iter().map(|l| LojaView { slug: l.slug(), nome: l.nome() }).collect()
 }
 
+// ---------- pesquisa de preço com IA ----------
+
+#[derive(Serialize)]
+pub struct PesquisaView {
+    id: i64,
+    monitor_id: Option<i64>,
+    #[serde(flatten)]
+    pesquisa: promo_core::PesquisaPreco,
+    custo_usd: Option<f64>,
+    aplicada: bool,
+    criado_em: DateTime<Utc>,
+}
+
+impl From<promo_store::PesquisaSalva> for PesquisaView {
+    fn from(p: promo_store::PesquisaSalva) -> Self {
+        PesquisaView {
+            id: p.id,
+            monitor_id: p.monitor_id,
+            pesquisa: p.pesquisa,
+            custo_usd: p.custo_usd,
+            aplicada: p.aplicada,
+            criado_em: p.criado_em,
+        }
+    }
+}
+
+/// Roda o Claude Code fora da thread da janela (leva minutos) e grava a pesquisa.
+/// Não mexe no monitor: quem decide usar o alvo é o usuário.
+#[tauri::command]
+pub async fn pesquisar_preco(
+    app: AppHandle,
+    produto: String,
+    detalhes: String,
+    monitor_id: Option<i64>,
+) -> R<PesquisaView> {
+    use tauri::Manager;
+    let modelo = {
+        let estado = app.state::<Estado>();
+        let s = store!(estado);
+        if let Some(id) = monitor_id.filter(|id| *id > 0) {
+            s.monitor(id).map_err(txt)?;
+        }
+        s.config("ia_modelo").map_err(txt)?
+    };
+    let r = tauri::async_runtime::spawn_blocking(move || {
+        let exec = promo_ia::ClaudeCli::novo(modelo)?;
+        promo_ia::pesquisar_preco(&exec, &produto, &detalhes)
+    })
+    .await
+    .map_err(txt)?
+    .map_err(txt)?;
+    let estado = app.state::<Estado>();
+    let s = store!(estado);
+    let id = s.registrar_pesquisa(&r.pesquisa, monitor_id.filter(|id| *id > 0), r.custo_usd, Utc::now()).map_err(txt)?;
+    let salva = s.pesquisas(None, 1).map_err(txt)?.into_iter().find(|p| p.id == id);
+    salva.map(PesquisaView::from).ok_or_else(|| "pesquisa gravada mas não relida".into())
+}
+
+#[tauri::command]
+pub fn aplicar_pesquisa(estado: State<Estado>, pesquisa_id: i64, monitor_id: i64) -> R<()> {
+    store!(estado).aplicar_pesquisa(pesquisa_id, monitor_id, Utc::now()).map(|_| ()).map_err(txt)
+}
+
+#[tauri::command]
+pub fn pesquisas(estado: State<Estado>, monitor_id: Option<i64>) -> R<Vec<PesquisaView>> {
+    Ok(store!(estado).pesquisas(monitor_id, 200).map_err(txt)?.into_iter().map(PesquisaView::from).collect())
+}
+
 // ---------- canais ----------
 
 #[derive(Serialize)]

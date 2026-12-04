@@ -2896,6 +2896,7 @@ dependencies = [
  "chrono",
  "promo-core",
  "promo-fontes",
+ "promo-ia",
  "promo-motor",
  "promo-store",
  "serde",

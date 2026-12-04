@@ -1,14 +1,16 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Domínio do promo-platform: puro, sem I/O. As fronteiras (HTML, banco, rede) convertem
+//! para estes tipos ou devolvem erro; daqui pra dentro nada é revalidado.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod analise;
+pub mod cupom;
+pub mod dinheiro;
+pub mod loja;
+pub mod monitor;
+pub mod preco;
+pub mod termos;
+pub mod texto;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use analise::Analise;
+pub use dinheiro::Centavos;
+pub use loja::Loja;
+pub use monitor::{Disparo, Monitor, MonitorCfg, TipoMonitor};

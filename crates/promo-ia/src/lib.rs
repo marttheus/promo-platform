@@ -12,6 +12,10 @@ use std::time::{Duration, Instant};
 
 /// Pesquisa com busca na web leva alguns minutos; passou disso, desiste.
 pub const TEMPO_MAXIMO: Duration = Duration::from_secs(10 * 60);
+/// Pesquisa web com resposta estruturada não precisa do modelo mais caro.
+pub const MODELO_PADRAO: &str = "sonnet";
+/// Teto de gasto por pesquisa (a real de 2026-12-04 custou ~US$ 0,56 em 19 turnos).
+pub const TETO_USD: &str = "1.00";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ErroIa {
@@ -89,7 +93,7 @@ pub trait Executor {
 
 pub struct ClaudeCli {
     pub programa: Programa,
-    /// `None` usa o modelo padrão da conta.
+    /// `None` usa [`MODELO_PADRAO`].
     pub modelo: Option<String>,
 }
 
@@ -115,13 +119,13 @@ impl ClaudeCli {
             "dontAsk",
             "--strict-mcp-config",
             "--no-session-persistence",
+            "--max-budget-usd",
+            TETO_USD,
         ] {
             a.push(s.into());
         }
-        if let Some(m) = &self.modelo {
-            a.push("--model".into());
-            a.push(m.into());
-        }
+        a.push("--model".into());
+        a.push(self.modelo.as_deref().unwrap_or(MODELO_PADRAO).into());
         a
     }
 }

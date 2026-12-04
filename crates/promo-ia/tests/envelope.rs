@@ -1,11 +1,13 @@
-//! Saídas do `claude -p --output-format json`. `erro_login_expirado.json` é real
-//! (capturada em 2026-12-04); `sintetico_*` foi escrita à mão no formato documentado.
+//! Saídas do `claude -p --output-format json`. `erro_login_expirado.json` e
+//! `real_barra_domyos.json` são reais (capturadas em 2026-12-04, sonnet);
+//! `sintetico_*` foi escrita à mão no mesmo formato.
 
 use promo_core::{Centavos, pesquisa::Confianca};
 use promo_ia::{ErroIa, Executor, ler_envelope, pesquisar_preco};
 
 const LOGIN_EXPIRADO: &str = include_str!("fixtures/erro_login_expirado.json");
 const SUCESSO: &str = include_str!("fixtures/sintetico_sucesso.json");
+const REAL: &str = include_str!("fixtures/real_barra_domyos.json");
 
 struct Gravado(&'static str);
 impl Executor for Gravado {
@@ -50,4 +52,19 @@ fn resposta_sem_fonte_nao_passa() {
 #[test]
 fn lixo_vira_erro_de_formato() {
     assert!(matches!(ler_envelope("não é json"), Err(ErroIa::Formato(_))));
+}
+
+#[test]
+fn resposta_real_do_sonnet_passa_pela_validacao() {
+    let r = pesquisar_preco(&Gravado(REAL), "Barra de porta Domyos", "").unwrap();
+    let p = &r.pesquisa;
+    assert_eq!(p.preco_alvo, Centavos(26999));
+    assert_eq!(p.menor_visto, Some(Centavos(26999)));
+    assert_eq!(p.preco_tipico, Some(Centavos(29999)));
+    assert_eq!(p.confianca, Confianca::Baixa);
+    assert_eq!(p.fontes.len(), 3);
+    assert!(p.fontes.iter().all(|f| f.url.starts_with("https://www.decathlon.com.br/")));
+    // o menor visto tem fonte: nada foi descartado
+    assert!(!p.justificativa.contains("[verificação"));
+    assert!(r.custo_usd.is_some_and(|c| c > 0.0));
 }

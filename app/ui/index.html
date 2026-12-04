@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Promo</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topo">
+    <div class="marca"><span class="logo" aria-hidden="true">%</span> Promo</div>
+    <p id="status" class="status" aria-live="polite">Iniciando…</p>
+    <div class="acoes-topo">
+      <button id="btn-pausar" class="sec" type="button">Pausar</button>
+      <button id="btn-escanear" type="button">Escanear agora</button>
+    </div>
+  </header>
+
+  <nav class="abas" role="tablist">
+    <button role="tab" data-aba="alertas" aria-selected="true">Alertas <span id="badge" class="badge" hidden></span></button>
+    <button role="tab" data-aba="monitores" aria-selected="false">Monitores</button>
+    <button role="tab" data-aba="canais" aria-selected="false">Canais</button>
+    <button role="tab" data-aba="ajustes" aria-selected="false">Ajustes</button>
+  </nav>
+
+  <main>
+    <section id="aba-alertas" class="aba" role="tabpanel">
+      <div class="barra">
+        <h2>Alertas</h2>
+        <button id="btn-vistos" class="sec" type="button">Marcar todos como vistos</button>
+      </div>
+      <ul id="lista-alertas" class="lista"></ul>
+      <p id="vazio-alertas" class="vazio" hidden>Nenhum alerta ainda. Quando um monitor bater, ele aparece aqui e numa notificação do Windows.</p>
+    </section>
+
+    <section id="aba-monitores" class="aba" role="tabpanel" hidden>
+      <div class="barra">
+        <h2>Monitores</h2>
+        <button id="btn-novo-monitor" type="button">Novo monitor</button>
+      </div>
+      <ul id="lista-monitores" class="lista"></ul>
+      <p id="vazio-monitores" class="vazio" hidden>Nenhum monitor. Crie um para dizer o que procurar e a partir de que preço avisar.</p>
+    </section>
+
+    <section id="aba-canais" class="aba" role="tabpanel" hidden>
+      <div class="barra">
+        <h2>Canais do Telegram</h2>
+      </div>
+      <form id="form-canal" class="linha-form">
+        <input id="novo-canal" placeholder="@canal ou t.me/canal" autocomplete="off" required>
+        <button type="submit">Adicionar</button>
+      </form>
+      <p class="ajuda">Só canais públicos (que abrem em t.me/s/nome). Grupos privados e links de convite não são lidos.</p>
+      <ul id="lista-canais" class="lista"></ul>
+    </section>
+
+    <section id="aba-ajustes" class="aba" role="tabpanel" hidden>
+      <h2>Ajustes</h2>
+      <div class="cartao ajustes">
+        <label class="check"><input id="aj-windows" type="checkbox"> Iniciar com o Windows (minimizado na bandeja)</label>
+        <label>Varrer a cada
+          <input id="aj-intervalo" type="number" min="1" max="60" step="1"> minutos
+        </label>
+        <p class="ajuda">Fechar a janela não encerra o app: ele continua na bandeja. Para sair, use o menu do ícone.</p>
+        <p class="ajuda">Banco de dados: <code id="aj-banco"></code></p>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="dlg-monitor">
+    <form id="form-monitor" method="dialog">
+      <h2 id="dlg-titulo">Novo monitor</h2>
+      <input type="hidden" name="id" value="0">
+      <label>Nome <input name="nome" required maxlength="80" placeholder="Barra de porta Domyos"></label>
+      <fieldset class="tipo">
+        <legend>Tipo</legend>
+        <label class="check"><input type="radio" name="tipo" value="produto" checked> Produto</label>
+        <label class="check"><input type="radio" name="tipo" value="cupom"> Cupom</label>
+      </fieldset>
+      <div class="grade">
+        <label>Pelo menos um destes <input name="algum" placeholder="domyos, barra fixa"></label>
+        <label>Todos estes <input name="todos" placeholder="barra"></label>
+        <label>Nenhum destes <input name="nenhum" placeholder="usad, recondicionad, vitrine"></label>
+      </div>
+      <p class="ajuda">Separe por vírgula. <code>game</code> casa o começo da palavra (games, gamer); <code>tv!</code> só a palavra inteira; <code>re:…</code> é expressão regular. Acentos e maiúsculas não importam.</p>
+      <div class="grade so-produto">
+        <label>Preço máximo (R$) <input name="preco_max" inputmode="decimal" placeholder="239,90"></label>
+        <label>Desconto mínimo (%) <input name="desconto_min_pct" type="number" min="1" max="99"></label>
+      </div>
+      <div class="grade so-cupom" hidden>
+        <label>Cupom de pelo menos (R$) <input name="cupom_min_reais" inputmode="decimal" placeholder="100"></label>
+        <label>ou de pelo menos (%) <input name="cupom_min_pct" type="number" min="1" max="99"></label>
+        <label class="check"><input name="avisar_horario_marcado" type="checkbox" checked> Avisar cupons com horário marcado</label>
+      </div>
+      <fieldset>
+        <legend>Lojas <span class="ajuda">(nenhuma marcada = qualquer loja)</span></legend>
+        <div id="lojas" class="lojas"></div>
+      </fieldset>
+      <label>Nota <input name="nota" maxlength="200" placeholder="opcional"></label>
+      <label class="check"><input name="ativo" type="checkbox" checked> Ativo</label>
+      <p id="erro-monitor" class="erro" role="alert" hidden></p>
+      <div class="rodape">
+        <button type="button" class="sec" id="btn-cancelar">Cancelar</button>
+        <button type="submit" id="btn-salvar">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="aviso" class="aviso" role="status" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

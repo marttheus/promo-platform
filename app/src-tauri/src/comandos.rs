@@ -1,0 +1,359 @@
+//! Comandos chamados pela janela. Tudo que vem dela é validado aqui (fronteira):
+//! valores em reais, termos, canais, links.
+
+use crate::Estado;
+use crate::vigia::{self, Ordem, Status};
+use chrono::{DateTime, Utc};
+use promo_core::{Centavos, Loja, MonitorCfg, TipoMonitor, termos::CasamentoCfg};
+use promo_fontes::Canal;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, State};
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_opener::OpenerExt;
+
+type R<T> = Result<T, String>;
+
+fn txt(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+macro_rules! store {
+    ($e:expr) => {
+        $e.store.lock().map_err(|_| "banco indisponível".to_string())?
+    };
+}
+
+// ---------- monitores ----------
+
+/// Formulário como a janela envia: termos em texto livre e valores em reais como texto.
+#[derive(Debug, Deserialize)]
+pub struct MonitorForm {
+    #[serde(default)]
+    pub id: i64,
+    pub nome: String,
+    pub tipo: TipoMonitor,
+    pub ativo: bool,
+    #[serde(default)]
+    pub algum: String,
+    #[serde(default)]
+    pub todos: String,
+    #[serde(default)]
+    pub nenhum: String,
+    #[serde(default)]
+    pub preco_max: String,
+    pub desconto_min_pct: Option<u8>,
+    #[serde(default)]
+    pub cupom_min_reais: String,
+    pub cupom_min_pct: Option<u8>,
+    #[serde(default)]
+    pub lojas: Vec<Loja>,
+    pub avisar_horario_marcado: bool,
+    #[serde(default)]
+    pub nota: String,
+}
+
+/// Separa termos por vírgula ou quebra de linha.
+fn termos(s: &str) -> Vec<String> {
+    s.split([',', '\n']).map(str::trim).filter(|t| !t.is_empty()).map(String::from).collect()
+}
+
+fn reais(s: &str, campo: &str) -> R<Option<Centavos>> {
+    let limpo = s.trim().trim_start_matches("R$").trim();
+    if limpo.is_empty() {
+        return Ok(None);
+    }
+    match Centavos::parse_brl(limpo) {
+        Some(c) if c.0 > 0 => Ok(Some(c)),
+        _ => Err(format!("{campo}: \"{}\" não é um valor em reais (ex.: 239,90)", s.trim())),
+    }
+}
+
+fn pct(v: Option<u8>, campo: &str) -> R<Option<u8>> {
+    match v {
+        Some(p) if !(1..=99).contains(&p) => Err(format!("{campo}: use de 1 a 99%")),
+        _ => Ok(v),
+    }
+}
+
+impl MonitorForm {
+    pub fn para_cfg(self) -> R<MonitorCfg> {
+        Ok(MonitorCfg {
+            id: self.id,
+            nome: self.nome.trim().to_string(),
+            tipo: self.tipo,
+            ativo: self.ativo,
+            casamento: CasamentoCfg {
+                algum: termos(&self.algum),
+                todos: termos(&self.todos),
+                nenhum: termos(&self.nenhum),
+            },
+            preco_max: reais(&self.preco_max, "Preço máximo")?,
+            desconto_min_pct: pct(self.desconto_min_pct, "Desconto mínimo")?,
+            cupom_min_reais: reais(&self.cupom_min_reais, "Cupom mínimo")?,
+            cupom_min_pct: pct(self.cupom_min_pct, "Cupom mínimo em %")?,
+            lojas: self.lojas,
+            avisar_horario_marcado: self.avisar_horario_marcado,
+            nota: self.nota.trim().to_string(),
+        })
+    }
+}
+
+#[tauri::command]
+pub fn listar_monitores(estado: State<Estado>) -> R<Vec<MonitorCfg>> {
+    store!(estado).listar_monitores().map_err(txt)
+}
+
+#[tauri::command]
+pub fn salvar_monitor(estado: State<Estado>, form: MonitorForm) -> R<i64> {
+    let cfg = form.para_cfg()?;
+    store!(estado).salvar_monitor(&cfg, Utc::now()).map_err(txt)
+}
+
+#[tauri::command]
+pub fn ativar_monitor(estado: State<Estado>, id: i64, ativo: bool) -> R<()> {
+    let s = store!(estado);
+    let mut cfg = s
+        .listar_monitores()
+        .map_err(txt)?
+        .into_iter()
+        .find(|m| m.id == id)
+        .ok_or_else(|| format!("monitor #{id} não existe"))?;
+    cfg.ativo = ativo;
+    s.salvar_monitor(&cfg, Utc::now()).map(|_| ()).map_err(txt)
+}
+
+#[tauri::command]
+pub fn remover_monitor(estado: State<Estado>, id: i64) -> R<bool> {
+    store!(estado).remover_monitor(id).map_err(txt)
+}
+
+#[derive(Serialize)]
+pub struct LojaView {
+    slug: &'static str,
+    nome: &'static str,
+}
+
+#[tauri::command]
+pub fn lojas() -> Vec<LojaView> {
+    Loja::TODAS.iter().map(|l| LojaView { slug: l.slug(), nome: l.nome() }).collect()
+}
+
+// ---------- canais ----------
+
+#[derive(Serialize)]
+pub struct CanalView {
+    nome: String,
+    ativo: bool,
+    ultimo_post: Option<i64>,
+    ultima_leitura: Option<DateTime<Utc>>,
+    ultimo_erro: Option<String>,
+    descanso_ate: Option<DateTime<Utc>>,
+}
+
+#[tauri::command]
+pub fn listar_canais(estado: State<Estado>) -> R<Vec<CanalView>> {
+    Ok(store!(estado)
+        .listar_canais()
+        .map_err(txt)?
+        .into_iter()
+        .map(|c| CanalView {
+            nome: c.nome,
+            ativo: c.ativo,
+            ultimo_post: c.ultimo_post,
+            ultima_leitura: c.ultima_leitura,
+            ultimo_erro: c.ultimo_erro,
+            descanso_ate: c.descanso_ate,
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn adicionar_canal(estado: State<Estado>, nome: String) -> R<String> {
+    let canal = Canal::parse(&nome).map_err(txt)?;
+    store!(estado).adicionar_canal(canal.nome()).map_err(txt)?;
+    Ok(canal.nome().to_string())
+}
+
+#[tauri::command]
+pub fn ativar_canal(estado: State<Estado>, nome: String, ativo: bool) -> R<bool> {
+    store!(estado).ativar_canal(&nome, ativo).map_err(txt)
+}
+
+#[tauri::command]
+pub fn remover_canal(estado: State<Estado>, nome: String) -> R<bool> {
+    store!(estado).remover_canal(&nome).map_err(txt)
+}
+
+// ---------- alertas ----------
+
+#[derive(Serialize)]
+pub struct AlertaView {
+    id: i64,
+    monitor_id: i64,
+    titulo: String,
+    preco: Option<Centavos>,
+    motivo: String,
+    loja: Option<String>,
+    link: String,
+    origem: String,
+    texto: String,
+    criado_em: DateTime<Utc>,
+    visto: bool,
+}
+
+#[tauri::command]
+pub fn alertas(estado: State<Estado>, limite: Option<usize>) -> R<Vec<AlertaView>> {
+    Ok(store!(estado)
+        .alertas_recentes(limite.unwrap_or(100).min(500))
+        .map_err(txt)?
+        .into_iter()
+        .map(|a| AlertaView {
+            id: a.id,
+            monitor_id: a.monitor_id,
+            titulo: a.titulo,
+            preco: a.preco,
+            motivo: a.motivo,
+            loja: a.loja.map(|s| Loja::de_slug(&s).map_or(s, |l| l.nome().to_string())),
+            link: a.link,
+            origem: a.origem,
+            texto: a.texto,
+            criado_em: a.criado_em,
+            visto: a.visto,
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn marcar_vistos(app: AppHandle, estado: State<Estado>) -> R<usize> {
+    let n = store!(estado).marcar_vistos().map_err(txt)?;
+    crate::dica_bandeja(&app, 0);
+    Ok(n)
+}
+
+/// Só abre http(s) no navegador padrão; nada de `file:` ou esquemas de app.
+pub fn link_seguro(url: &str) -> R<&str> {
+    let u = url.trim();
+    let ok = (u.starts_with("https://") || u.starts_with("http://")) && !u.chars().any(char::is_whitespace);
+    if ok { Ok(u) } else { Err(format!("link recusado: {u}")) }
+}
+
+#[tauri::command]
+pub fn abrir_link(app: AppHandle, url: String) -> R<()> {
+    let u = link_seguro(&url)?;
+    app.opener().open_url(u, None::<&str>).map_err(txt)
+}
+
+// ---------- vigia e ajustes ----------
+
+#[derive(Serialize)]
+pub struct StatusView {
+    #[serde(flatten)]
+    vigia: Status,
+    iniciar_com_windows: bool,
+    banco: String,
+}
+
+#[tauri::command]
+pub fn status(app: AppHandle, estado: State<Estado>) -> StatusView {
+    StatusView {
+        vigia: estado.vigia.status(),
+        iniciar_com_windows: app.autolaunch().is_enabled().unwrap_or(false),
+        banco: estado.banco.display().to_string(),
+    }
+}
+
+#[tauri::command]
+pub fn escanear_agora(estado: State<Estado>) {
+    estado.vigia.enviar(Ordem::Agora);
+}
+
+#[tauri::command]
+pub fn definir_pausa(app: AppHandle, estado: State<Estado>, pausado: bool) -> R<()> {
+    store!(estado).definir_config("pausado", if pausado { "1" } else { "0" }).map_err(txt)?;
+    crate::sincronizar_pausa(&app, pausado);
+    estado.vigia.enviar(Ordem::Recarregar);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn definir_intervalo(estado: State<Estado>, minutos: u64) -> R<u64> {
+    if !(vigia::INTERVALO_MIN..=vigia::INTERVALO_MAX).contains(&minutos) {
+        return Err(format!("intervalo: use de {} a {} minutos", vigia::INTERVALO_MIN, vigia::INTERVALO_MAX));
+    }
+    store!(estado).definir_config("intervalo_min", &minutos.to_string()).map_err(txt)?;
+    estado.vigia.enviar(Ordem::Recarregar);
+    Ok(minutos)
+}
+
+#[tauri::command]
+pub fn definir_inicio_windows(app: AppHandle, ligado: bool) -> R<bool> {
+    let al = app.autolaunch();
+    if ligado { al.enable() } else { al.disable() }.map_err(txt)?;
+    al.is_enabled().map_err(txt)
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    fn form() -> MonitorForm {
+        MonitorForm {
+            id: 0,
+            nome: "  Barra de porta ".into(),
+            tipo: TipoMonitor::Produto,
+            ativo: true,
+            algum: "domyos, barra fixa\n".into(),
+            todos: "barra".into(),
+            nenhum: "usad,, recondicionad".into(),
+            preco_max: "R$ 239,90".into(),
+            desconto_min_pct: None,
+            cupom_min_reais: String::new(),
+            cupom_min_pct: None,
+            lojas: vec![Loja::Amazon],
+            avisar_horario_marcado: true,
+            nota: String::new(),
+        }
+    }
+
+    #[test]
+    fn formulario_vira_cfg() {
+        let cfg = form().para_cfg().unwrap();
+        assert_eq!(cfg.nome, "Barra de porta");
+        assert_eq!(cfg.casamento.algum, ["domyos", "barra fixa"]);
+        assert_eq!(cfg.casamento.nenhum, ["usad", "recondicionad"]);
+        assert_eq!(cfg.preco_max, Some(Centavos(23990)));
+        assert_eq!(cfg.cupom_min_reais, None);
+        assert!(promo_core::Monitor::novo(cfg).is_ok());
+    }
+
+    #[test]
+    fn recusa_valores_invalidos_na_fronteira() {
+        let mut f = form();
+        f.preco_max = "barato".into();
+        assert!(f.para_cfg().unwrap_err().contains("Preço máximo"));
+        let mut f = form();
+        f.preco_max = "0".into();
+        assert!(f.para_cfg().is_err());
+        let mut f = form();
+        f.desconto_min_pct = Some(120);
+        assert!(f.para_cfg().unwrap_err().contains("1 a 99"));
+    }
+
+    #[test]
+    fn formulario_aceita_json_da_janela() {
+        let json = r#"{"nome":"Cupons ML","tipo":"cupom","ativo":true,"cupom_min_reais":"100",
+            "cupom_min_pct":15,"desconto_min_pct":null,"lojas":["mercadolivre"],"avisar_horario_marcado":false}"#;
+        let cfg = serde_json::from_str::<MonitorForm>(json).unwrap().para_cfg().unwrap();
+        assert_eq!(cfg.tipo, TipoMonitor::Cupom);
+        assert_eq!(cfg.lojas, [Loja::MercadoLivre]);
+        assert_eq!(cfg.cupom_min_reais, Some(Centavos::de_reais(100)));
+    }
+
+    #[test]
+    fn so_abre_http() {
+        assert!(link_seguro("https://amzn.to/abc").is_ok());
+        assert!(link_seguro("file:///C:/Windows/system32/calc.exe").is_err());
+        assert!(link_seguro("javascript:alert(1)").is_err());
+        assert!(link_seguro("https://x.com/a b").is_err());
+    }
+}

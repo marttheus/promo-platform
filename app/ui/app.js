@@ -1,0 +1,407 @@
+"use strict";
+// Janela do Promo. Texto vindo de posts e do banco entra só por textContent.
+
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+
+const $ = (sel) => document.querySelector(sel);
+
+function el(tag, props = {}, ...filhos) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const f of filhos.flat()) if (f !== null && f !== undefined && f !== false) e.append(f);
+  return e;
+}
+
+const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const reais = (centavos) => (centavos == null ? "" : brl.format(centavos / 100));
+// Para o campo de edição: 23990 -> "239,90"
+const reaisCampo = (centavos) => (centavos == null ? "" : (centavos / 100).toFixed(2).replace(".", ","));
+const hora = (iso) =>
+  iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—";
+
+function relativo(iso) {
+  if (!iso) return "";
+  const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+  const futuro = s < 0;
+  const a = Math.abs(s);
+  const t = a < 60 ? `${a}s` : a < 3600 ? `${Math.round(a / 60)} min` : a < 86400 ? `${Math.round(a / 3600)} h` : `${Math.round(a / 86400)} d`;
+  return futuro ? `em ${t}` : `há ${t}`;
+}
+
+let avisoTimer;
+function aviso(msg, erro = false) {
+  const a = $("#aviso");
+  a.textContent = msg;
+  a.classList.toggle("erro", erro);
+  a.hidden = false;
+  clearTimeout(avisoTimer);
+  avisoTimer = setTimeout(() => (a.hidden = true), erro ? 6000 : 2500);
+}
+
+async function chamar(cmd, args) {
+  try {
+    return await invoke(cmd, args);
+  } catch (e) {
+    aviso(String(e), true);
+    throw e;
+  }
+}
+
+// Botão de remover em dois cliques: o primeiro pede confirmação.
+function botaoRemover(acao) {
+  const b = el("button", { class: "sec perigo", type: "button", text: "Remover" });
+  let armado = false;
+  b.addEventListener("click", async () => {
+    if (!armado) {
+      armado = true;
+      b.textContent = "Confirmar?";
+      b.classList.add("confirmar");
+      setTimeout(() => {
+        armado = false;
+        b.textContent = "Remover";
+        b.classList.remove("confirmar");
+      }, 3000);
+      return;
+    }
+    await acao();
+  });
+  return b;
+}
+
+// ---------- abas ----------
+
+let abaAtual = "alertas";
+function mostrarAba(nome) {
+  abaAtual = nome;
+  for (const b of document.querySelectorAll("[data-aba]")) b.setAttribute("aria-selected", String(b.dataset.aba === nome));
+  for (const s of document.querySelectorAll(".aba")) s.hidden = s.id !== `aba-${nome}`;
+  carregar[nome]();
+}
+for (const b of document.querySelectorAll("[data-aba]")) b.addEventListener("click", () => mostrarAba(b.dataset.aba));
+
+// ---------- status ----------
+
+let statusAtual = null;
+function desenharStatus(s) {
+  statusAtual = s;
+  const p = $("#status");
+  p.classList.toggle("rodando", !!s.rodando);
+  let txt;
+  if (s.rodando) txt = "Varrendo os canais…";
+  else if (!s.ultima) txt = s.pausado ? "Pausado" : "Primeira varredura em instantes";
+  else {
+    const falhas = s.falhas?.length ? ` · ${s.falhas.length} com falha` : "";
+    const novos = s.novos_na_ultima ? ` · ${s.novos_na_ultima} novo(s)` : " · nada novo";
+    txt = `Última varredura ${relativo(s.ultima)} · ${s.canais_ok} canais${falhas}${novos}`;
+    txt += s.pausado ? " · pausado" : s.proxima ? ` · próxima ${relativo(s.proxima)}` : "";
+  }
+  if (s.resumo && s.resumo.startsWith("nenhum canal")) txt = "Nenhum canal cadastrado: adicione na aba Canais";
+  p.textContent = txt;
+  p.title = s.resumo || "";
+  $("#btn-pausar").textContent = s.pausado ? "Retomar" : "Pausar";
+  $("#btn-escanear").disabled = !!s.rodando;
+}
+
+async function atualizarStatus() {
+  const s = await invoke("status");
+  desenharStatus(s);
+  return s;
+}
+setInterval(() => statusAtual && desenharStatus(statusAtual), 15000);
+
+$("#btn-escanear").addEventListener("click", () => chamar("escanear_agora"));
+$("#btn-pausar").addEventListener("click", async () => {
+  await chamar("definir_pausa", { pausado: !statusAtual?.pausado });
+  await atualizarStatus();
+});
+
+// ---------- alertas ----------
+
+function linkDoPost(origem) {
+  const m = /(https:\/\/t\.me\/\S+)/.exec(origem || "");
+  return m ? m[1] : null;
+}
+
+async function carregarAlertas() {
+  const lista = await chamar("alertas", { limite: 200 });
+  const ul = $("#lista-alertas");
+  ul.replaceChildren(
+    ...lista.map((a) => {
+      const post = linkDoPost(a.origem);
+      return el(
+        "li",
+        { class: `alerta${a.visto ? "" : " novo"}` },
+        el("div", {}, el("div", { class: "titulo", text: a.titulo }), el("div", { class: "meta", text: a.motivo })),
+        el("div", { class: "preco", text: reais(a.preco) }),
+        el(
+          "div",
+          { class: "acoes" },
+          a.loja ? el("span", { class: "chip", text: a.loja }) : null,
+          el("span", { class: "meta", text: `${hora(a.criado_em)} · ${a.origem.split(" ")[0]}` }),
+          el("span", { class: "espaco" }),
+          el("button", { type: "button", text: "Abrir oferta", onclick: () => chamar("abrir_link", { url: a.link }) }),
+          post ? el("button", { type: "button", class: "sec", text: "Ver post", onclick: () => chamar("abrir_link", { url: post }) }) : null
+        ),
+        el("details", {}, el("summary", { text: "Texto do post" }), el("pre", { text: a.texto }))
+      );
+    })
+  );
+  $("#vazio-alertas").hidden = lista.length > 0;
+  const naoVistos = lista.filter((a) => !a.visto).length;
+  const badge = $("#badge");
+  badge.hidden = naoVistos === 0;
+  badge.textContent = String(naoVistos);
+  $("#btn-vistos").disabled = naoVistos === 0;
+}
+
+$("#btn-vistos").addEventListener("click", async () => {
+  await chamar("marcar_vistos");
+  await carregarAlertas();
+});
+
+// ---------- monitores ----------
+
+let lojas = [];
+const nomeLoja = (slug) => lojas.find((l) => l.slug === slug)?.nome ?? slug;
+
+function descreverMonitor(m) {
+  const partes = [];
+  const c = m.casamento;
+  if (c.algum.length) partes.push(`algum de: ${c.algum.join(", ")}`);
+  if (c.todos.length) partes.push(`todos: ${c.todos.join(", ")}`);
+  if (c.nenhum.length) partes.push(`sem: ${c.nenhum.join(", ")}`);
+  if (m.tipo === "produto") {
+    if (m.preco_max != null) partes.push(`até ${reais(m.preco_max)}`);
+    if (m.desconto_min_pct != null) partes.push(`desconto ≥ ${m.desconto_min_pct}%`);
+  } else {
+    if (m.cupom_min_reais != null) partes.push(`cupom ≥ ${reais(m.cupom_min_reais)}`);
+    if (m.cupom_min_pct != null) partes.push(`cupom ≥ ${m.cupom_min_pct}%`);
+  }
+  partes.push(m.lojas.length ? m.lojas.map(nomeLoja).join(", ") : "qualquer loja");
+  return partes.join(" · ");
+}
+
+async function carregarMonitores() {
+  const lista = await chamar("listar_monitores");
+  $("#lista-monitores").replaceChildren(
+    ...lista.map((m) =>
+      el(
+        "li",
+        { class: `item${m.ativo ? "" : " inativo"}` },
+        el(
+          "div",
+          { class: "corpo" },
+          el("div", {}, el("span", { class: "chip", text: m.tipo === "cupom" ? "Cupom" : "Produto" }), el("span", { class: "nome", text: m.nome })),
+          el("div", { class: "meta", text: descreverMonitor(m) }),
+          m.nota ? el("div", { class: "meta", text: m.nota }) : null
+        ),
+        el(
+          "div",
+          { class: "acoes" },
+          el("label", { class: "check" },
+            el("input", {
+              type: "checkbox",
+              checked: m.ativo,
+              onchange: async (ev) => {
+                await chamar("ativar_monitor", { id: m.id, ativo: ev.target.checked });
+                await carregarMonitores();
+              },
+            }),
+            "Ativo"
+          ),
+          el("button", { type: "button", class: "sec", text: "Editar", onclick: () => abrirMonitor(m) }),
+          botaoRemover(async () => {
+            await chamar("remover_monitor", { id: m.id });
+            await carregarMonitores();
+          })
+        )
+      )
+    )
+  );
+  $("#vazio-monitores").hidden = lista.length > 0;
+}
+
+const formM = $("#form-monitor");
+const dlg = $("#dlg-monitor");
+
+function ajustarTipo() {
+  const cupom = formM.elements.tipo.value === "cupom";
+  for (const g of formM.querySelectorAll(".so-produto")) g.hidden = cupom;
+  for (const g of formM.querySelectorAll(".so-cupom")) g.hidden = !cupom;
+}
+for (const r of formM.elements.tipo) r.addEventListener("change", ajustarTipo);
+
+function abrirMonitor(m) {
+  formM.reset();
+  $("#erro-monitor").hidden = true;
+  $("#dlg-titulo").textContent = m ? `Editar monitor #${m.id}` : "Novo monitor";
+  const f = formM.elements;
+  f.id.value = m?.id ?? 0;
+  f.nome.value = m?.nome ?? "";
+  f.tipo.value = m?.tipo ?? "produto";
+  f.algum.value = m?.casamento.algum.join(", ") ?? "";
+  f.todos.value = m?.casamento.todos.join(", ") ?? "";
+  f.nenhum.value = m?.casamento.nenhum.join(", ") ?? "";
+  f.preco_max.value = reaisCampo(m?.preco_max);
+  f.desconto_min_pct.value = m?.desconto_min_pct ?? "";
+  f.cupom_min_reais.value = reaisCampo(m?.cupom_min_reais);
+  f.cupom_min_pct.value = m?.cupom_min_pct ?? "";
+  f.avisar_horario_marcado.checked = m?.avisar_horario_marcado ?? true;
+  f.nota.value = m?.nota ?? "";
+  f.ativo.checked = m?.ativo ?? true;
+  for (const c of formM.querySelectorAll("[name=loja]")) c.checked = !!m?.lojas.includes(c.value);
+  ajustarTipo();
+  dlg.showModal();
+  f.nome.focus();
+}
+
+const numOuNull = (v) => (v.trim() === "" ? null : Number(v));
+
+formM.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = formM.elements;
+  const cupom = f.tipo.value === "cupom";
+  const form = {
+    id: Number(f.id.value),
+    nome: f.nome.value,
+    tipo: f.tipo.value,
+    ativo: f.ativo.checked,
+    algum: f.algum.value,
+    todos: f.todos.value,
+    nenhum: f.nenhum.value,
+    preco_max: cupom ? "" : f.preco_max.value,
+    desconto_min_pct: cupom ? null : numOuNull(f.desconto_min_pct.value),
+    cupom_min_reais: cupom ? f.cupom_min_reais.value : "",
+    cupom_min_pct: cupom ? numOuNull(f.cupom_min_pct.value) : null,
+    lojas: [...formM.querySelectorAll("[name=loja]:checked")].map((c) => c.value),
+    avisar_horario_marcado: f.avisar_horario_marcado.checked,
+    nota: f.nota.value,
+  };
+  try {
+    await invoke("salvar_monitor", { form });
+    dlg.close();
+    aviso("Monitor salvo");
+    await carregarMonitores();
+  } catch (e) {
+    const p = $("#erro-monitor");
+    p.textContent = String(e);
+    p.hidden = false;
+    p.scrollIntoView({ block: "nearest" });
+  }
+});
+$("#btn-cancelar").addEventListener("click", () => dlg.close());
+$("#btn-novo-monitor").addEventListener("click", () => abrirMonitor(null));
+
+// ---------- canais ----------
+
+async function carregarCanais() {
+  const lista = await chamar("listar_canais");
+  $("#lista-canais").replaceChildren(
+    ...lista.map((c) => {
+      const descansando = c.descanso_ate && new Date(c.descanso_ate) > new Date();
+      return el(
+        "li",
+        { class: `item${c.ativo ? "" : " inativo"}` },
+        el(
+          "div",
+          { class: "corpo" },
+          el("div", { class: "nome", text: `@${c.nome}` }),
+          el(
+            "div",
+            { class: "meta" },
+            c.ultima_leitura ? `lido ${relativo(c.ultima_leitura)} · último post ${c.ultimo_post ?? "—"}` : "ainda não lido",
+            descansando ? el("span", { class: "chip ruim", text: ` descansando até ${hora(c.descanso_ate)}` }) : null
+          ),
+          c.ultimo_erro ? el("div", { class: "meta erro", text: c.ultimo_erro }) : null
+        ),
+        el(
+          "div",
+          { class: "acoes" },
+          el("label", { class: "check" },
+            el("input", {
+              type: "checkbox",
+              checked: c.ativo,
+              onchange: async (ev) => {
+                await chamar("ativar_canal", { nome: c.nome, ativo: ev.target.checked });
+                await carregarCanais();
+              },
+            }),
+            "Ativo"
+          ),
+          el("button", { type: "button", class: "sec", text: "Abrir", onclick: () => chamar("abrir_link", { url: `https://t.me/s/${c.nome}` }) }),
+          botaoRemover(async () => {
+            await chamar("remover_canal", { nome: c.nome });
+            await carregarCanais();
+          })
+        )
+      );
+    })
+  );
+}
+
+$("#form-canal").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const campo = $("#novo-canal");
+  const nome = await chamar("adicionar_canal", { nome: campo.value });
+  campo.value = "";
+  aviso(`@${nome} adicionado`);
+  await carregarCanais();
+});
+
+// ---------- ajustes ----------
+
+async function carregarAjustes() {
+  const s = await atualizarStatus();
+  $("#aj-windows").checked = s.iniciar_com_windows;
+  $("#aj-intervalo").value = s.intervalo_min || 2;
+  $("#aj-banco").textContent = s.banco;
+}
+$("#aj-windows").addEventListener("change", async (ev) => {
+  try {
+    const ligado = await chamar("definir_inicio_windows", { ligado: ev.target.checked });
+    ev.target.checked = ligado;
+    aviso(ligado ? "Vai iniciar com o Windows" : "Não inicia mais com o Windows");
+  } catch {
+    ev.target.checked = !ev.target.checked;
+  }
+});
+$("#aj-intervalo").addEventListener("change", async (ev) => {
+  const n = Number(ev.target.value);
+  try {
+    await chamar("definir_intervalo", { minutos: n });
+    aviso(`Varrendo a cada ${n} min`);
+  } catch {
+    ev.target.value = statusAtual?.intervalo_min ?? 2;
+  }
+});
+
+// ---------- início ----------
+
+const carregar = {
+  alertas: carregarAlertas,
+  monitores: carregarMonitores,
+  canais: carregarCanais,
+  ajustes: carregarAjustes,
+};
+
+(async () => {
+  lojas = await chamar("lojas");
+  $("#lojas").replaceChildren(
+    ...lojas.map((l) => el("label", { class: "check" }, el("input", { type: "checkbox", name: "loja", value: l.slug }), l.nome))
+  );
+  await atualizarStatus();
+  await carregarAlertas();
+  await listen("status", (ev) => {
+    const antes = statusAtual?.rodando;
+    desenharStatus({ ...statusAtual, ...ev.payload });
+    if (antes && !ev.payload.rodando && abaAtual === "canais") carregarCanais();
+  });
+  await listen("alertas-novos", () => carregarAlertas());
+})();

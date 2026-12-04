@@ -177,6 +177,9 @@ pub async fn pesquisar_preco(
     let modelo = {
         let estado = app.state::<Estado>();
         let s = store!(estado);
+        if !ia_ativa(&s) {
+            return Err("A pesquisa com IA está desligada: precisa da assinatura do Claude, conecte em Ajustes.".into());
+        }
         if let Some(id) = monitor_id.filter(|id| *id > 0) {
             s.monitor(id).map_err(txt)?;
         }
@@ -194,6 +197,57 @@ pub async fn pesquisar_preco(
     let id = s.registrar_pesquisa(&r.pesquisa, monitor_id.filter(|id| *id > 0), r.custo_usd, Utc::now()).map_err(txt)?;
     let salva = s.pesquisas(None, 1).map_err(txt)?.into_iter().find(|p| p.id == id);
     salva.map(PesquisaView::from).ok_or_else(|| "pesquisa gravada mas não relida".into())
+}
+
+fn ia_ativa(s: &promo_store::Store) -> bool {
+    s.config("ia_ativa").ok().flatten().as_deref() == Some("1")
+}
+
+#[derive(Serialize)]
+pub struct IaView {
+    #[serde(flatten)]
+    claude: promo_ia::StatusClaude,
+    ativa: bool,
+}
+
+/// Situação da conexão com o Claude. Consulta `claude auth status` (não gasta uso).
+#[tauri::command]
+pub async fn ia_status(app: AppHandle) -> R<IaView> {
+    use tauri::Manager;
+    let claude = tauri::async_runtime::spawn_blocking(promo_ia::status_claude).await.map_err(txt)?;
+    let estado = app.state::<Estado>();
+    let s = store!(estado);
+    let mut ativa = ia_ativa(&s);
+    // Ligada mas sem login (ex.: logout feito no terminal): desliga para não prometer o que não roda.
+    if ativa && claude.instalado && !claude.logado && claude.erro.is_none() {
+        s.definir_config("ia_ativa", "0").map_err(txt)?;
+        ativa = false;
+    }
+    Ok(IaView { claude, ativa })
+}
+
+/// Abre o login do Claude Code numa janela própria; o app não vê nem guarda credenciais.
+#[tauri::command]
+pub fn ia_conectar() -> R<()> {
+    promo_ia::abrir_login().map_err(txt)
+}
+
+/// Liga só com login feito; desligar não desloga o Claude Code (que é do usuário).
+#[tauri::command]
+pub async fn ia_definir_ativa(app: AppHandle, ativa: bool) -> R<bool> {
+    use tauri::Manager;
+    if ativa {
+        let st = tauri::async_runtime::spawn_blocking(promo_ia::status_claude).await.map_err(txt)?;
+        if !st.instalado {
+            return Err("Claude Code não encontrado neste computador.".into());
+        }
+        if !st.logado {
+            return Err("Faça o login do Claude primeiro (botão Conectar).".into());
+        }
+    }
+    let estado = app.state::<Estado>();
+    store!(estado).definir_config("ia_ativa", if ativa { "1" } else { "0" }).map_err(txt)?;
+    Ok(ativa)
 }
 
 #[tauri::command]

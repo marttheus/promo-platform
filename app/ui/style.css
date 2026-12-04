@@ -167,3 +167,8 @@ fieldset.tipo { display: flex; gap: 18px; }
 .ia-resultado .alvo { font-size: 17px; font-weight: 700; color: var(--marca-forte); }
 .ia-resultado ul { margin: 0; padding-left: 18px; }
 .ia-resultado a { color: var(--marca-forte); cursor: pointer; text-decoration: underline; }
+
+h2.sub { margin-top: 26px; display: flex; align-items: center; gap: 8px; }
+.status-ia { margin: 0; font-weight: 600; }
+.status-ia.ok { color: var(--marca-forte); }
+.bloqueado { color: var(--suave); font-size: 12.5px; }

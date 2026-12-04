@@ -272,7 +272,7 @@ function abrirMonitor(m) {
   for (const c of formM.querySelectorAll("[name=loja]")) c.checked = !!m?.lojas.includes(c.value);
   pesquisaUsada = null;
   $("#ia-resultado").hidden = true;
-  $("#ia-estado").textContent = "Usa o Claude Code da sua assinatura; leva alguns minutos.";
+  desenharIa();
   ajustarTipo();
   dlg.showModal();
   f.nome.focus();
@@ -399,7 +399,7 @@ $("#btn-ia").addEventListener("click", async () => {
   } finally {
     clearInterval(relogio);
     pesquisando = false;
-    botao.disabled = false;
+    botao.disabled = !ia.ativa;
   }
 });
 
@@ -489,13 +489,74 @@ $("#aj-intervalo").addEventListener("change", async (ev) => {
   }
 });
 
+// ---------- IA (opcional) ----------
+
+const URL_INSTALAR_CLAUDE = "https://docs.anthropic.com/en/docs/claude-code/setup";
+let ia = { instalado: false, logado: false, ativa: false };
+
+function desenharIa() {
+  const sit = $("#ia-situacao");
+  sit.classList.toggle("ok", ia.logado);
+  if (ia.erro) sit.textContent = `Não consegui verificar: ${ia.erro}`;
+  else if (!ia.instalado) sit.textContent = "Claude Code não está instalado neste computador.";
+  else if (!ia.logado) sit.textContent = "Claude Code instalado, mas sem login.";
+  else {
+    const plano = ia.metodo === "claude.ai" ? `assinatura ${ia.plano ?? "do Claude"}` : "conta de API (cobrada por uso)";
+    sit.textContent = `Conectado (${plano}).`;
+  }
+  $("#ia-instalar").hidden = ia.instalado;
+  $("#ia-conectar").hidden = !ia.instalado || ia.logado;
+  const caixa = $("#ia-ativa");
+  caixa.disabled = !ia.logado;
+  caixa.checked = ia.ativa;
+  // botão do formulário de monitor
+  const b = $("#btn-ia");
+  b.disabled = !ia.ativa || pesquisando;
+  if (!pesquisando) {
+    $("#ia-estado").textContent = ia.ativa
+      ? "Usa o Claude Code da sua assinatura; leva alguns minutos."
+      : "🔒 Requer assinatura do Claude: conecte e ative em Ajustes.";
+    $("#ia-estado").classList.toggle("bloqueado", !ia.ativa);
+  }
+}
+
+async function atualizarIa() {
+  try {
+    ia = await invoke("ia_status");
+  } catch (e) {
+    ia = { instalado: false, logado: false, ativa: false, erro: String(e) };
+  }
+  desenharIa();
+}
+
+$("#ia-instalar").addEventListener("click", () => chamar("abrir_link", { url: URL_INSTALAR_CLAUDE }));
+$("#ia-conectar").addEventListener("click", async () => {
+  await chamar("ia_conectar");
+  $("#ia-situacao").textContent = "Termine o login na janela que abriu e no navegador; depois clique em Verificar de novo.";
+});
+$("#ia-verificar").addEventListener("click", async () => {
+  $("#ia-situacao").textContent = "Verificando…";
+  await atualizarIa();
+});
+$("#ia-ativa").addEventListener("change", async (ev) => {
+  try {
+    ia.ativa = await chamar("ia_definir_ativa", { ativa: ev.target.checked });
+  } catch {
+    ia.ativa = false;
+  }
+  desenharIa();
+});
+
 // ---------- início ----------
 
 const carregar = {
   alertas: carregarAlertas,
   monitores: carregarMonitores,
   canais: carregarCanais,
-  ajustes: carregarAjustes,
+  ajustes: async () => {
+    await carregarAjustes();
+    await atualizarIa();
+  },
 };
 
 (async () => {
@@ -505,6 +566,7 @@ const carregar = {
   );
   await atualizarStatus();
   await carregarAlertas();
+  atualizarIa();
   await listen("status", (ev) => {
     const antes = statusAtual?.rodando;
     desenharStatus({ ...statusAtual, ...ev.payload });

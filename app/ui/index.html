@@ -64,6 +64,20 @@
         <p class="ajuda">Fechar a janela não encerra o app: ele continua na bandeja. Para sair, use o menu do ícone.</p>
         <p class="ajuda">Banco de dados: <code id="aj-banco"></code></p>
       </div>
+
+      <h2 class="sub">Pesquisa de preço com IA <span class="chip">opcional</span></h2>
+      <div class="cartao ajustes">
+        <p class="ajuda">Sugere um preço-alvo pesquisando o histórico de preço na web, com as fontes. Usa o
+          Claude Code com uma assinatura do Claude (Pro ou Max). Sem isso, o resto do app funciona normalmente:
+          você digita o preço-alvo.</p>
+        <p id="ia-situacao" class="status-ia">Verificando…</p>
+        <div class="linha-ia">
+          <button id="ia-instalar" type="button" class="sec" hidden>Como instalar o Claude Code</button>
+          <button id="ia-conectar" type="button" hidden>Conectar ao Claude</button>
+          <button id="ia-verificar" type="button" class="sec">Verificar de novo</button>
+        </div>
+        <label class="check"><input id="ia-ativa" type="checkbox" disabled> Usar pesquisa com IA nos monitores</label>
+      </div>
     </section>
   </main>
 

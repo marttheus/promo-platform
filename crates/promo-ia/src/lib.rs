@@ -3,7 +3,7 @@
 //! e depois pela validação de `promo_core::pesquisa`; nada da IA é gravado sem isso.
 
 use promo_core::pesquisa::{ErroPesquisa, PesquisaBruta, PesquisaPreco};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -61,6 +61,9 @@ fn via_npm(dir: &Path) -> Option<Programa> {
 
 pub fn localizar_claude() -> Result<Programa, ErroIa> {
     if let Some(p) = std::env::var_os("PROMO_CLAUDE").map(PathBuf::from) {
+        if !p.is_file() {
+            return Err(ErroIa::NaoEncontrado);
+        }
         if p.extension().is_some_and(|e| e == "js") {
             let node = no_path("node.exe").or_else(|| no_path("node")).ok_or(ErroIa::NaoEncontrado)?;
             return Ok(Programa { exe: node, prefixo: vec![p.into_os_string()] });
@@ -132,59 +135,133 @@ impl ClaudeCli {
 
 impl Executor for ClaudeCli {
     fn executar(&self, prompt: &str, schema: &str) -> Result<String, ErroIa> {
-        // Pasta neutra: sem CLAUDE.md de projeto nenhum influenciando a pesquisa.
-        let pasta = std::env::temp_dir().join("promo-platform-ia");
-        let _ = std::fs::create_dir_all(&pasta);
-        let mut cmd = Command::new(&self.programa.exe);
-        cmd.args(self.argumentos(schema))
-            .current_dir(&pasta)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut filho = cmd.spawn().map_err(|e| ErroIa::Execucao(e.to_string()))?;
-        // O prompt vai pelo stdin: nada de aspas para escapar na linha de comando.
-        let mut entrada = filho.stdin.take().expect("stdin configurado");
-        entrada.write_all(prompt.as_bytes()).map_err(|e| ErroIa::Execucao(e.to_string()))?;
-        drop(entrada);
-
-        let mut saida = filho.stdout.take().expect("stdout configurado");
-        let mut erro = filho.stderr.take().expect("stderr configurado");
-        let leitor = std::thread::spawn(move || {
-            let mut s = String::new();
-            let _ = saida.read_to_string(&mut s);
-            s
-        });
-        let leitor_erro = std::thread::spawn(move || {
-            let mut s = String::new();
-            let _ = erro.read_to_string(&mut s);
-            s
-        });
-        let limite = Instant::now() + TEMPO_MAXIMO;
-        loop {
-            match filho.try_wait() {
-                Ok(Some(_)) => break,
-                Ok(None) if Instant::now() > limite => {
-                    let _ = filho.kill();
-                    let _ = filho.wait();
-                    return Err(ErroIa::Tempo);
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(200)),
-                Err(e) => return Err(ErroIa::Execucao(e.to_string())),
-            }
-        }
-        let out = leitor.join().unwrap_or_default();
+        let (out, err) = rodar(&self.programa.exe, self.argumentos(schema), Some(prompt), TEMPO_MAXIMO)?;
         if out.trim().is_empty() {
-            let err = leitor_erro.join().unwrap_or_default();
             return Err(ErroIa::Execucao(err.chars().take(500).collect()));
         }
         Ok(out)
     }
+}
+
+/// Roda o programa sem janela, numa pasta neutra (sem CLAUDE.md de projeto nenhum),
+/// com entrada opcional pelo stdin e tempo máximo. Devolve (stdout, stderr).
+fn rodar(exe: &Path, args: Vec<OsString>, entrada: Option<&str>, tempo: Duration) -> Result<(String, String), ErroIa> {
+    let pasta = std::env::temp_dir().join("promo-platform-ia");
+    let _ = std::fs::create_dir_all(&pasta);
+    let mut cmd = Command::new(exe);
+    cmd.args(args)
+        .current_dir(&pasta)
+        .stdin(if entrada.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut filho = cmd.spawn().map_err(|e| ErroIa::Execucao(e.to_string()))?;
+    if let Some(texto) = entrada {
+        // O prompt vai pelo stdin: nada de aspas para escapar na linha de comando.
+        let mut stdin = filho.stdin.take().expect("stdin configurado");
+        stdin.write_all(texto.as_bytes()).map_err(|e| ErroIa::Execucao(e.to_string()))?;
+    }
+    let mut saida = filho.stdout.take().expect("stdout configurado");
+    let mut erro = filho.stderr.take().expect("stderr configurado");
+    let leitor = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = saida.read_to_string(&mut s);
+        s
+    });
+    let leitor_erro = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = erro.read_to_string(&mut s);
+        s
+    });
+    let limite = Instant::now() + tempo;
+    loop {
+        match filho.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() > limite => {
+                let _ = filho.kill();
+                let _ = filho.wait();
+                return Err(ErroIa::Tempo);
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(200)),
+            Err(e) => return Err(ErroIa::Execucao(e.to_string())),
+        }
+    }
+    Ok((leitor.join().unwrap_or_default(), leitor_erro.join().unwrap_or_default()))
+}
+
+// ---------- conexão (login da assinatura) ----------
+
+/// Situação do Claude Code nesta máquina, para a tela de Ajustes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct StatusClaude {
+    pub instalado: bool,
+    pub logado: bool,
+    /// "claude.ai" (assinatura) ou "console" (API, cobrada à parte).
+    pub metodo: Option<String>,
+    /// Plano da assinatura (pro, max...).
+    pub plano: Option<String>,
+    pub conta: Option<String>,
+    pub erro: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AuthStatus {
+    #[serde(default)]
+    logged_in: bool,
+    auth_method: Option<String>,
+    subscription_type: Option<String>,
+    email: Option<String>,
+}
+
+/// Lê a saída de `claude auth status --json`.
+pub fn ler_status(json: &str) -> StatusClaude {
+    match serde_json::from_str::<AuthStatus>(json.trim()) {
+        Ok(a) => StatusClaude {
+            instalado: true,
+            logado: a.logged_in,
+            metodo: a.auth_method.filter(|_| a.logged_in),
+            plano: a.subscription_type.filter(|_| a.logged_in),
+            conta: a.email.filter(|_| a.logged_in),
+            erro: None,
+        },
+        Err(_) => StatusClaude {
+            instalado: true,
+            erro: Some(format!("resposta inesperada de `claude auth status`: {}", json.chars().take(200).collect::<String>())),
+            ..Default::default()
+        },
+    }
+}
+
+/// Pergunta ao Claude Code se há login. Não gasta uso da assinatura.
+pub fn status_claude() -> StatusClaude {
+    let Ok(p) = localizar_claude() else { return StatusClaude::default() };
+    let mut args = p.prefixo.clone();
+    args.extend(["auth", "status", "--json"].map(OsString::from));
+    match rodar(&p.exe, args, None, Duration::from_secs(30)) {
+        Ok((out, _)) => ler_status(&out),
+        Err(e) => StatusClaude { instalado: true, erro: Some(e.to_string()), ..Default::default() },
+    }
+}
+
+/// Abre uma janela de console com `claude auth login --claudeai`: o login (navegador) é
+/// do usuário; o app só verifica o resultado depois com [`status_claude`].
+pub fn abrir_login() -> Result<(), ErroIa> {
+    let p = localizar_claude()?;
+    let mut cmd = Command::new(&p.exe);
+    cmd.args(&p.prefixo).args(["auth", "login", "--claudeai"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+        cmd.creation_flags(CREATE_NEW_CONSOLE);
+    }
+    cmd.spawn().map(|_| ()).map_err(|e| ErroIa::Execucao(e.to_string()))
 }
 
 // ---------- resposta ----------
@@ -330,6 +407,18 @@ mod testes {
         assert!(a.contains(&"--strict-mcp-config".to_string()));
         assert!(!a.iter().any(|s| s.contains("bypass")));
         assert_eq!(a[a.len() - 2..], ["--model", "sonnet"]);
+    }
+
+    #[test]
+    fn le_status_de_login() {
+        let s = ler_status(r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty",
+            "email":"pessoa@exemplo.com","orgId":"x","orgName":"y","subscriptionType":"pro"}"#);
+        assert!(s.instalado && s.logado);
+        assert_eq!(s.metodo.as_deref(), Some("claude.ai"));
+        assert_eq!(s.plano.as_deref(), Some("pro"));
+        let fora = ler_status(r#"{"loggedIn":false,"authMethod":"none"}"#);
+        assert!(fora.instalado && !fora.logado && fora.metodo.is_none());
+        assert!(ler_status("Error: algo").erro.is_some());
     }
 
     #[test]

@@ -1,10 +1,10 @@
-//! Compara a análise de cupom com o que o `tg_scan.py` gravou em `spec/amostras/telegram.jsonl`.
+//! Compara a análise de cupom com a de um script Python antigo, sobre 20 posts reais de canais públicos.
 //! Diferenças esperadas (bugs do Python) ficam listadas aqui, uma a uma.
 
 use promo_core::Analise;
 use serde_json::Value;
 
-const AMOSTRAS: &str = include_str!("../../../spec/amostras/telegram.jsonl");
+const AMOSTRAS: &str = include_str!("fixtures/posts_telegram.jsonl");
 
 /// post_url -> códigos corretos quando o Python errou.
 const CORRECOES: &[(&str, &[&str])] = &[

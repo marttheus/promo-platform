@@ -17,7 +17,7 @@ fn rx(p: &str) -> Regex {
 
 /// "R$ 50 OFF", "R$ 40 de cashback", "R$ 200 de desconto": valor de cupom/cashback.
 static VALOR_DE_DESCONTO: LazyLock<Regex> = LazyLock::new(|| {
-    rx(r"(?i)R\$\s*(?:NUM)\s*(?:(?:de|em)\s+)?(?:off\b|desconto|desc\b\.?|cashback|de\s+volta|reais\s+off)")
+    rx(r"(?i)R\$\s*(?:NUM)\s*(?:(?:de|em)\s+)?(?:off\b|desconto|desc\b\.?|cashback|de\s+volta|reais\s+off)|R\$\s*(?:NUM)\s+em\s+(?:R\$\s*)?(?:NUM)\b")
 });
 
 /// "OFF em R$ 3000", "desconto acima de R$ 199": mínimo de compra logo depois do desconto.
@@ -33,6 +33,9 @@ static NAO_E_PRECO: LazyLock<Regex> = LazyLock::new(|| {
         r"|parcelas?\s+(?:de\s*)?",
         r"|acima\s+de\s*",
         r"|compras?\s+(?:a\s+partir\s+)?de\s*",
+        r"|(?:ao\s+)?comprar\s*",
+        r"|menos\s+de\s*",
+        r"|m[aá]x(?:imo)?\.?\s*:?\s*",
         r"|compras?\s+at[eé]\s*",
         r"|compra\s+m[ií]nima\s*:?\s*",
         r"|m[ií]nim[oa]\s*:?\s*(?:de\s*)?",
@@ -151,6 +154,18 @@ mod testes {
         assert_eq!(p("Cupom Magalu: 10% OFF em compras até R$ 1.000"), (None, None));
         assert_eq!(p("15% OFF\nCompra mínima: R$ 149,00 | Desconto máximo: R$ 60,00"), (None, None));
         assert_eq!(p("12% OFF  acima de R$ 599 (Limite: R$ 300)"), (None, None));
+    }
+
+    #[test]
+    fn mais_casos_reais() {
+        assert_eq!(p("POR MENOS DE R$2400
+Tv Philco 58 Polegadas
+R$ 2.311"), (Some(231100), None));
+        assert_eq!(p("15% OFF, Limitado a R$70: MELIMAIS274G
+R$150 OFF em 1199: MELIQDA
+R$50 em 399: MELIY02"), (None, None));
+        assert_eq!(p("25% OFF máx R$500 (Eletrônicos) 25IMPERDIVEL"), (None, None));
+        assert_eq!(p("Economize 50% ao comprar R$ 1 dos itens selecionados"), (None, None));
     }
 
     #[test]

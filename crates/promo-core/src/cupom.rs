@@ -27,6 +27,14 @@ static SOZINHO: LazyLock<Regex> =
 /// Código solto (letras + número) — só vale na mesma linha que fala de cupom.
 static SOLTO: LazyLock<Regex> =
     LazyLock::new(|| rx(r"\b([A-Z]{2,}[A-Z0-9]*\d[A-Z0-9]*|\d+[A-Z]{3,}[A-Z0-9]*)\b"));
+/// Linha de cupom: fala de OFF/%/desconto/valor (só nelas vale procurar código no início/fim).
+static LINHA_DE_DESCONTO: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)\boff\b|%|desconto|R\$\s*\d"));
+/// "MELIQJ - R$ 100 OFF acima de R$ 999" (código no começo da linha).
+static INICIO_DE_LINHA: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"^[^\p{L}\p{N}]*([A-Z0-9][A-Z0-9_\-]{3,21})[ \t]*[-–—:][ \t]"));
+/// "Limite de R$ 50 OFF: VFMELI", "máx R$500 (Eletrônicos) 25IMPERDIVEL" (código no fim da linha).
+static FIM_DE_LINHA: LazyLock<Regex> =
+    LazyLock::new(|| rx(r#"[ \t:)][ \t]*[`*"']?([A-Z0-9][A-Z0-9_\-]{3,21})[`*"']?[ \t]*[.!]?[ \t]*$"#));
 static UNIDADE: LazyLock<Regex> = LazyLock::new(|| rx(r"^\d+(?:[A-Z]{1,3})$"));
 
 static OFF_REAIS: LazyLock<Regex> = LazyLock::new(|| {
@@ -145,6 +153,13 @@ pub fn extrair_cupom(texto: &str) -> InfoCupom {
                     achados.push((ini + m.start(), m.as_str().to_string()));
                 }
             }
+            if LINHA_DE_DESCONTO.is_match(linha) {
+                for re in [&*INICIO_DE_LINHA, &*FIM_DE_LINHA] {
+                    if let Some(m) = re.captures(linha).and_then(|c| c.get(1)) {
+                        achados.push((ini + m.start(), m.as_str().to_string()));
+                    }
+                }
+            }
         }
         achados.sort_by_key(|(pos, _)| *pos);
         for (_, c) in &achados {
@@ -204,6 +219,39 @@ mod testes {
         assert_eq!(cod("Cupom Mercado Livre: R$ 150 OFF acima de R$ 599\n☝️\nUse o Cupom:\nTDS100BF26\n‼️\nESGOTA RÁPIDO!"), ["TDS100BF26"]);
         assert!(cod("Black Friday Shopee\n🕐\nComeça Hoje às 20h\n🏷️\nR$ 23 milhões em cupons\n50% OFF Shopee Vip").is_empty());
         assert!(cod("Ofertas sem cupom: LINK https://x.com/ABC123").is_empty());
+    }
+
+    #[test]
+    fn codigo_no_inicio_ou_fim_da_linha() {
+        let lista = "🔥 Cupons Mercado Livre! (Produtos Selecionados)
+
+☝️ MELIQJ - R$ 100 OFF acima de R$ 999
+☝️ 6OMELI - R$ 40 OFF acima de R$ 399
+☝️ WJMELI - R$ 20 OFF acima de R$ 119
+☝️ PROMOTECHCASA - 10% OFF acima de R$ 199";
+        assert_eq!(cod(lista), ["MELIQJ", "6OMELI", "WJMELI", "PROMOTECHCASA"]);
+        assert_eq!(cod("🔥 Cupom Magalu APP
+
+🏷 10% OFF em Compras até R$ 1000: CUPOMAPPNATALINO
+
+Teste aqui :"), ["CUPOMAPPNATALINO"]);
+        assert_eq!(cod("Cupom Mercado Livre em SELECIONADOS
+🏷 20% OFF em R$ 129, Limite de R$ 50 OFF: VFMELI
+🔗 Lista:"), ["VFMELI"]);
+        assert_eq!(cod("Cupom Amazon #anuncio
+
+R$ 230 OFF em R$ 1499: BLACKSABADO
+📌 RESGATE AQUI:"), ["BLACKSABADO"]);
+        assert_eq!(
+            cod("LISTÃO Cupom Amazon #anúncio
+
+25% OFF máx R$500 (Eletrônicos) 25IMPERDIVEL
+25% off em Apple, limitado a R$ 1.000: IMPERDIVEL25"),
+            ["25IMPERDIVEL", "IMPERDIVEL25"]
+        );
+        // modelo no fim de linha de produto (sem OFF/%) não vira código
+        assert!(cod("Cupom na página
+Monitor Gamer LG 27 polegadas 27G411B").is_empty());
     }
 
     #[test]

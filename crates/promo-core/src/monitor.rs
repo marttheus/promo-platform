@@ -175,6 +175,10 @@ impl Monitor {
         if !c.eh_cupom() {
             return None;
         }
+        // Post de produto com "cupom no anúncio" (tem preço e nenhum código) não é cupom geral.
+        if c.codigos.is_empty() && a.precos.preco.is_some() {
+            return None;
+        }
         let tem_limite = self.cfg.cupom_min_reais.is_some() || self.cfg.cupom_min_pct.is_some();
         let por_reais = matches!((self.cfg.cupom_min_reais, c.off_reais), (Some(min), Some(v)) if v >= min);
         let por_pct = matches!((self.cfg.cupom_min_pct, c.off_pct), (Some(min), Some(v)) if v >= min);
@@ -330,5 +334,10 @@ mod testes {
         assert!(avaliar(&m, "Cupom Magalu: R$ 500 OFF\nINFLUBLACK500").is_none());
         assert!(avaliar(&m, "Cupom Mercado Livre 20% OFF\nVFMELI").is_some());
         assert!(avaliar(&m, "Mercado Livre: cupom relâmpago liberado às 18:30").is_some());
+        // produto com "cupom no anúncio" e preço, sem código: não é cupom geral
+        assert!(avaliar(&m, "TOALHAS KARSTEN MUITO BARATAS
+R$ 89,90
+Aplique o cupom de 30% OFF no anúncio
+Mercado Livre").is_none());
     }
 }

@@ -45,6 +45,8 @@ pub struct Relatorio {
     pub pulados: Vec<String>,
     pub posts_novos: usize,
     pub achados: Vec<Achado>,
+    /// Em dry-run nada é gravado; isto evita listar o mesmo item duas vezes na mesma rodada.
+    vistos_na_rodada: std::collections::HashSet<(i64, String)>,
 }
 
 impl Relatorio {
@@ -139,7 +141,8 @@ pub fn processar_posts(
             let link = p.links.first().cloned().unwrap_or_else(|| p.url.clone());
             let origem = format!("{canal} {}", p.url);
             let (alerta, repetido) = if op.dry_run {
-                (None, store.ja_alertado(&d, agora)?)
+                let ja_nesta = !rel.vistos_na_rodada.insert((d.monitor_id, d.chave.clone()));
+                (None, ja_nesta || store.ja_alertado(&d, agora)?)
             } else {
                 let ctx = Contexto { link: &link, origem: &origem, texto: &p.texto, agora };
                 let a = store.registrar_se_novo(&d, &ctx)?;
@@ -257,6 +260,10 @@ mod testes {
         processar_posts(&s, &canal, None, &posts(), &m, agora(), op, &mut rel).unwrap();
         assert_eq!(rel.alertas_novos().count(), 2);
         assert!(s.alertas_recentes(10).unwrap().is_empty());
+        // o mesmo cupom em outro canal na mesma rodada aparece como repetido
+        let outro = Canal::parse("outro").unwrap();
+        processar_posts(&s, &outro, None, &posts()[1..2], &m, agora(), op, &mut rel).unwrap();
+        assert_eq!(rel.alertas_novos().count(), 2);
         assert_eq!(s.listar_canais().unwrap()[0].ultimo_post, None);
     }
 

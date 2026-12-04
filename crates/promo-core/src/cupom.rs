@@ -21,9 +21,10 @@ static MENCIONA: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)\b(?:cupo(?:m|ns)|c
 static APOS_PALAVRA: LazyLock<Regex> = LazyLock::new(|| {
     rx(r#"(?i:\b(?:cupom|c[oó]digo|code)\b)\s*[:\-–—]?\s*[`"'*]?([A-Za-z0-9_\-]{4,22})\b"#)
 });
-/// Código sozinho numa linha (como os canais costumam postar).
-static SOZINHO: LazyLock<Regex> =
-    LazyLock::new(|| rx(r#"(?m)^[ \t]*[`*"']?([A-Z0-9][A-Z0-9_\-]{3,21})[`*"']?[ \t]*[.!:]?[ \t]*$"#));
+/// Código sozinho numa linha (como os canais costumam postar), aceitando emoji em volta (`🎟️ VFMELI`).
+static SOZINHO: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r#"(?m)^[^\p{L}\p{N}\n]*?[`*"']?([A-Z0-9][A-Z0-9_\-]{3,21})[`*"']?[^\p{L}\p{N}\n]*$"#)
+});
 /// Código solto (letras + número) — só vale na mesma linha que fala de cupom.
 static SOLTO: LazyLock<Regex> =
     LazyLock::new(|| rx(r"\b([A-Z]{2,}[A-Z0-9]*\d[A-Z0-9]*|\d+[A-Z]{3,}[A-Z0-9]*)\b"));
@@ -219,6 +220,16 @@ mod testes {
         assert_eq!(cod("Cupom Mercado Livre: R$ 150 OFF acima de R$ 599\n☝️\nUse o Cupom:\nTDS100BF26\n‼️\nESGOTA RÁPIDO!"), ["TDS100BF26"]);
         assert!(cod("Black Friday Shopee\n🕐\nComeça Hoje às 20h\n🏷️\nR$ 23 milhões em cupons\n50% OFF Shopee Vip").is_empty());
         assert!(cod("Ofertas sem cupom: LINK https://x.com/ABC123").is_empty());
+    }
+
+    #[test]
+    fn codigo_com_emoji_na_mesma_linha() {
+        assert_eq!(cod("🔥 SAIUU CUPOM MERCADO LIVRE! 🏃‍♂️ ✅
+CLIQUE ABAIXO, ATIVE O CUPOM
+🎟️ VFMELI
+20% OFF acima de R$129"), ["VFMELI"]);
+        assert_eq!(cod("Cupom:
+👉 *PRIME10* 👈"), ["PRIME10"]);
     }
 
     #[test]

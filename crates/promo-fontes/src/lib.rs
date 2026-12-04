@@ -1,14 +1,7 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Fontes de ofertas. Cada uma converte HTML/JSON de fora em tipos válidos ou erro explícito.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod http;
+pub mod telegram;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use http::{Cliente, ErroHttp};
+pub use telegram::{Canal, PostTelegram, ler_canal, ler_previa};

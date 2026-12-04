@@ -11,7 +11,9 @@ promo-core = { version = "0.1.0", path = "../promo-core" }
 scraper = "0.29.0"
 thiserror = "2.0.21"
 ureq = "3.5.2"
-url = "2.5.9"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+promo-core = { path = "../promo-core" }

@@ -105,6 +105,29 @@ fn ler_ts(s: Option<String>) -> Option<DateTime<Utc>> {
     s.and_then(|s| DateTime::parse_from_rfc3339(&s).ok()).map(|d| d.with_timezone(&Utc))
 }
 
+/// Onde o app e a CLI guardam o banco: `PROMO_DB` ou `%APPDATA%\promo-platform\promo.db`.
+pub fn caminho_padrao() -> std::path::PathBuf {
+    if let Some(p) = std::env::var_os("PROMO_DB") {
+        return p.into();
+    }
+    let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(|| ".".into());
+    base.join("promo-platform").join("promo.db")
+}
+
+/// Canais públicos que o bot antigo lia (canais_publicos.txt): ponto de partida do primeiro uso.
+pub const CANAIS_INICIAIS: [&str; 10] = [
+    "focandoeletro",
+    "ofertasthautec",
+    "xetdaspromocoes",
+    "urubupromo",
+    "promo_imperdivel",
+    "escolhasegura",
+    "EconoMister",
+    "pelandobr",
+    "pechinchou",
+    "cuponomia",
+];
+
 impl Store {
     pub fn abrir(caminho: &Path) -> Resultado<Self> {
         if let Some(dir) = caminho.parent() {
@@ -339,6 +362,20 @@ impl Store {
         Ok(self.con.query_row("SELECT valor FROM config WHERE chave = ?1", [chave], |r| r.get(0)).optional()?)
     }
 
+    /// No primeiro uso cadastra [`CANAIS_INICIAIS`]. Só roda uma vez: se o usuário
+    /// remover canais depois, eles não voltam. Devolve quantos foram cadastrados.
+    pub fn semear_canais_iniciais(&self) -> Resultado<usize> {
+        if self.config("canais_semeados")?.is_some() {
+            return Ok(0);
+        }
+        let mut n = 0;
+        for c in CANAIS_INICIAIS {
+            n += usize::from(self.adicionar_canal(c)?);
+        }
+        self.definir_config("canais_semeados", "1")?;
+        Ok(n)
+    }
+
     pub fn definir_config(&self, chave: &str, valor: &str) -> Resultado<()> {
         self.con.execute(
             "INSERT INTO config (chave, valor) VALUES (?1, ?2) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor",
@@ -461,5 +498,14 @@ mod testes {
         assert_eq!(s.config("iniciar_com_windows").unwrap().as_deref(), Some("false"));
         drop(s);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn semeia_canais_so_uma_vez() {
+        let s = Store::em_memoria().unwrap();
+        assert_eq!(s.semear_canais_iniciais().unwrap(), CANAIS_INICIAIS.len());
+        s.remover_canal("pechinchou").unwrap();
+        assert_eq!(s.semear_canais_iniciais().unwrap(), 0);
+        assert_eq!(s.listar_canais().unwrap().len(), CANAIS_INICIAIS.len() - 1);
     }
 }

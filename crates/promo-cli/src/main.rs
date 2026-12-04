@@ -115,10 +115,7 @@ enum AcaoMonitor {
 }
 
 fn caminho_db(cli: &Option<PathBuf>) -> PathBuf {
-    cli.clone().unwrap_or_else(|| {
-        let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-        base.join("promo-platform").join("promo.db")
-    })
+    cli.clone().unwrap_or_else(promo_store::caminho_padrao)
 }
 
 fn reais(s: &Option<String>, campo: &str) -> Result<Option<Centavos>> {

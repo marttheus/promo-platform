@@ -172,3 +172,5 @@ h2.sub { margin-top: 26px; display: flex; align-items: center; gap: 8px; }
 .status-ia { margin: 0; font-weight: 600; }
 .status-ia.ok { color: var(--marca-forte); }
 .bloqueado { color: var(--suave); font-size: 12.5px; }
+
+select { font: inherit; color: inherit; background: var(--cartao); border: 1px solid var(--borda); border-radius: 7px; padding: 5px 8px; }

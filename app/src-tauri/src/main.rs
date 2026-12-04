@@ -142,6 +142,8 @@ fn main() {
             comandos::definir_pausa,
             comandos::definir_intervalo,
             comandos::definir_inicio_windows,
+            comandos::definir_som,
+            comandos::testar_alerta,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o app");

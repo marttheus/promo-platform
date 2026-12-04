@@ -373,6 +373,7 @@ pub struct StatusView {
     vigia: Status,
     iniciar_com_windows: bool,
     banco: String,
+    som: String,
 }
 
 #[tauri::command]
@@ -381,7 +382,29 @@ pub fn status(app: AppHandle, estado: State<Estado>) -> StatusView {
         vigia: estado.vigia.status(),
         iniciar_com_windows: app.autolaunch().is_enabled().unwrap_or(false),
         banco: estado.banco.display().to_string(),
+        som: estado
+            .store
+            .lock()
+            .ok()
+            .and_then(|s| vigia::som(&s))
+            .unwrap_or_else(|| vigia::SEM_SOM.to_string()),
     }
+}
+
+#[tauri::command]
+pub fn definir_som(estado: State<Estado>, som: String) -> R<()> {
+    if som != vigia::SEM_SOM && !vigia::SONS.contains(&som.as_str()) {
+        return Err(format!("som desconhecido: {som}"));
+    }
+    store!(estado).definir_config("som_alerta", &som).map_err(txt)
+}
+
+/// Mostra um alerta de exemplo com o som atual.
+#[tauri::command]
+pub fn testar_alerta(app: AppHandle, estado: State<Estado>) -> R<()> {
+    let som = vigia::som(&*store!(estado));
+    vigia::notificar(&app, "Promo: alerta de teste", "R$ 229,90 · é assim que um alerta aparece", som.as_deref());
+    Ok(())
 }
 
 #[tauri::command]

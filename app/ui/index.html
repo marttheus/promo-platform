@@ -61,6 +61,19 @@
         <label>Varrer a cada
           <input id="aj-intervalo" type="number" min="1" max="60" step="1"> minutos
         </label>
+        <div class="linha-ia">
+          <label>Som do alerta
+            <select id="aj-som">
+              <option value="Default">Padrão do Windows</option>
+              <option value="IM">Mensagem</option>
+              <option value="Mail">E-mail</option>
+              <option value="Reminder">Lembrete</option>
+              <option value="SMS">SMS</option>
+              <option value="nenhum">Sem som</option>
+            </select>
+          </label>
+          <button id="aj-testar" type="button" class="sec">Testar alerta</button>
+        </div>
         <p class="ajuda">Fechar a janela não encerra o app: ele continua na bandeja. Para sair, use o menu do ícone.</p>
         <p class="ajuda">Banco de dados: <code id="aj-banco"></code></p>
       </div>

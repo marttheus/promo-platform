@@ -469,7 +469,13 @@ async function carregarAjustes() {
   $("#aj-windows").checked = s.iniciar_com_windows;
   $("#aj-intervalo").value = s.intervalo_min || 2;
   $("#aj-banco").textContent = s.banco;
+  $("#aj-som").value = s.som;
 }
+$("#aj-som").addEventListener("change", async (ev) => {
+  await chamar("definir_som", { som: ev.target.value });
+  await chamar("testar_alerta");
+});
+$("#aj-testar").addEventListener("click", () => chamar("testar_alerta"));
 $("#aj-windows").addEventListener("change", async (ev) => {
   try {
     const ligado = await chamar("definir_inicio_windows", { ligado: ev.target.checked });

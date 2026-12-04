@@ -57,6 +57,28 @@ impl Controle {
     }
 }
 
+/// Sons de notificação do Windows. Sem som escolhido o toast sai mudo, então o padrão é "Default".
+pub const SONS: [&str; 5] = ["Default", "IM", "Mail", "Reminder", "SMS"];
+pub const SEM_SOM: &str = "nenhum";
+
+/// Som configurado; `None` = sem som.
+pub fn som(store: &Store) -> Option<String> {
+    match store.config("som_alerta").ok().flatten() {
+        Some(s) if s == SEM_SOM => None,
+        Some(s) if SONS.contains(&s.as_str()) => Some(s),
+        _ => Some(SONS[0].to_string()),
+    }
+}
+
+/// Mostra um pop-up do Windows com o som escolhido.
+pub fn notificar(app: &AppHandle, titulo: &str, corpo: &str, som: Option<&str>) {
+    let mut b = app.notification().builder().title(titulo).body(corpo);
+    if let Some(s) = som {
+        b = b.sound(s);
+    }
+    let _ = b.show();
+}
+
 pub fn pausado(store: &Store) -> bool {
     store.config("pausado").ok().flatten().as_deref() == Some("1")
 }
@@ -129,8 +151,9 @@ fn rodada(app: &AppHandle, st: &Mutex<Status>, store: &Store, cliente: &Cliente)
     match varrer_telegram(store, cliente, agora, Opcoes::default()) {
         Ok(rel) => {
             let novos: Vec<&Achado> = rel.alertas_novos().collect();
+            let som = som(store);
             for (titulo, corpo) in notificacoes(&novos) {
-                let _ = app.notification().builder().title(titulo).body(corpo).show();
+                notificar(app, &titulo, &corpo, som.as_deref());
             }
             if !novos.is_empty() {
                 let _ = app.emit("alertas-novos", novos.len());

@@ -5,6 +5,9 @@ use std::time::Duration;
 pub const USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+/// Identificação honesta, usada nas buscas em sites de terceiros (Pelando).
+pub const USER_AGENT_PROPRIO: &str = "PromoPlatform/0.1 (monitor pessoal de promocoes; uso nao comercial)";
+
 #[derive(Debug, thiserror::Error)]
 pub enum ErroHttp {
     #[error("HTTP {status} em {url}")]
@@ -33,10 +36,19 @@ impl Default for Cliente {
 
 impl Cliente {
     pub fn new(timeout: Duration) -> Self {
+        Self::com_agente(timeout, USER_AGENT)
+    }
+
+    /// Cliente que se identifica como o próprio app (não como navegador).
+    pub fn identificado() -> Self {
+        Self::com_agente(Duration::from_secs(20), USER_AGENT_PROPRIO)
+    }
+
+    fn com_agente(timeout: Duration, ua: &str) -> Self {
         let cfg = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
             .http_status_as_error(false)
-            .user_agent(USER_AGENT)
+            .user_agent(ua)
             .build();
         Cliente { agente: cfg.into() }
     }

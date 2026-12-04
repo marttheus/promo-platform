@@ -1,0 +1,17 @@
+[package]
+name = "promo-core"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono = { version = "0.4.45", features = ["serde"] }
+fancy-regex = "0.21.0"
+regex = "1.13.2"
+serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
+unicode-normalization = "0.1.26"
+
+[lints]
+workspace = true

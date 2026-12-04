@@ -1,0 +1,69 @@
+# Promo — monitor pessoal de promoções
+
+App de bandeja para Windows que lê canais **públicos** de promoções do Telegram e mostra uma
+notificação quando aparece o que você procura, no preço que você quer. Tudo roda no seu
+computador: sem conta, sem servidor, sem anúncio.
+
+- **Monitores de produto:** termos (`game` casa "games"; `tv!` só a palavra inteira; `re:` regex),
+  palavras proibidas (`usad, recondicionad`), preço máximo e/ou desconto mínimo, lojas aceitas.
+  O preço considera o cupom do próprio post (mínimo e teto respeitados).
+- **Monitores de cupom:** valor mínimo em R$ ou %, por loja; cupons com horário marcado.
+- **Sem repetição:** o mesmo cupom não alerta de novo por 7 dias; o mesmo produto só alerta de
+  novo se o preço cair. O mesmo cupom em vários canais vira um alerta só.
+- **Silêncio quando nada bate.** Nada é comprado, postado ou enviado em seu nome.
+- **Pesquisa de preço-alvo com IA (opcional):** com o [Claude Code](https://docs.anthropic.com/en/docs/claude-code/setup)
+  instalado e uma assinatura do Claude (Pro ou Max), o app pesquisa o histórico de preço na web e sugere
+  um alvo com as fontes. Sem isso, tudo o mais funciona e você digita o alvo.
+
+## Instalar
+
+1. Baixe `Promo_x.y.z_x64-setup.exe` na página de releases e execute. Não precisa de administrador.
+   O instalador não é assinado digitalmente; o Windows SmartScreen pode pedir "Mais informações →
+   Executar assim mesmo".
+2. O Promo abre com 10 canais de promoção já cadastrados (dá para trocar na aba **Canais**).
+3. Crie seus monitores na aba **Monitores**.
+4. Em **Ajustes**: iniciar com o Windows, intervalo de varredura e a conexão (opcional) com o Claude.
+
+Fechar a janela deixa o app na bandeja; para sair, use o menu do ícone.
+
+### Conectar o Claude (opcional)
+
+1. Instale o Claude Code (link em Ajustes → "Como instalar o Claude Code").
+2. Em Ajustes, clique em **Conectar ao Claude**: abre o login oficial do Claude no navegador.
+   O Promo não vê nem guarda sua senha; ele só pergunta ao Claude Code se há login.
+3. Clique em **Verificar de novo** e marque **Usar pesquisa com IA**.
+
+Cada pesquisa usa o modelo Sonnet, só busca e leitura de páginas (sem acesso a arquivos ou
+comandos), com teto de US$ 1 de uso por pesquisa. A resposta só é aceita com fontes com link e
+valores coerentes; o alvo só vai para o monitor quando você clica em usar.
+
+## Privacidade
+
+Os dados ficam em `%APPDATA%\promo-platform\promo.db` (SQLite). O app acessa apenas
+`t.me/s/<canal>` dos canais cadastrados e, se você ativar, o Claude Code da sua máquina.
+
+## Para desenvolvedores
+
+Rust (edition 2024) + Tauri 2. Workspace:
+
+| crate | o que faz |
+|---|---|
+| `promo-core` | domínio puro: dinheiro em centavos, preços, cupons, lojas, monitores |
+| `promo-fontes` | leitura da prévia pública dos canais (`t.me/s`) |
+| `promo-store` | SQLite: monitores, canais com cursor, alertas com dedupe, pesquisas |
+| `promo-motor` | uma rodada: lê, avalia, grava só o que é novo |
+| `promo-ia` | `claude -p` com JSON Schema e validação da resposta |
+| `promo-cli` | `promo scan telegram --dry-run`, `promo monitor add`, `promo ia preco`… |
+| `app/src-tauri` | app de bandeja (vigia, notificações, janela) |
+
+```powershell
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo run -p promo-cli -- scan telegram --dry-run --fresh
+cd app; npm install; npx tauri build      # gera o instalador em target\release\bundle\nsis
+```
+
+`PROMO_DB` troca o banco (útil para testar sem mexer no seu); `PROMO_CLAUDE` aponta para outro
+executável do Claude Code.
+
+Licença MIT.

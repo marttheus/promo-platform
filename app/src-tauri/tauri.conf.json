@@ -26,13 +26,29 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "promo-platform",
+    "copyright": "Licença MIT",
+    "category": "Utility",
+    "shortDescription": "Monitor pessoal de promoções na bandeja do Windows",
+    "longDescription": "Lê canais públicos de promoções do Telegram, avisa por notificação quando aparece o que você procura no preço que você quer, e opcionalmente usa o Claude para sugerir preços-alvo.",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "PortugueseBR"
+        ],
+        "displayLanguageSelector": false
+      }
+    }
   }
 }

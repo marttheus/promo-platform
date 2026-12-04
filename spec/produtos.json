@@ -1,0 +1,402 @@
+{
+  "_doc": "Mapa editavel. csv_modelo = coluna modelo de precos_alvo.csv (alvo/menor/fonte_url vem do CSV a cada rodada). Telegram: casa se algum 'forte' bater, ou (algum 'fraco' e todos 'precisa'). 'excluir' derruba. avisar_ate = max(alvo, menor*1.03, avisar_ate_extra), limitado por 'teto' se houver. urls_extra: fontes extras p/ price_scan (zoom.com.br/* ganha buscape.com.br automatico).",
+  "produtos": [
+    {
+      "id": "samsung_m75h_65",
+      "csv_modelo": "Samsung M75H 65 Mini LED (UN65M75HAGXZD)",
+      "forte": [
+        "65M75H",
+        "UN65M75H"
+      ],
+      "fraco": [
+        "\\bM75H\\b"
+      ],
+      "precisa": [
+        "(?<!\\d)65(?!\\d)"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "tv C7L e balanca compradas 27/11 (via Monitor de Compras); nao alertar"
+    },
+    {
+      "id": "tcl_c7k_65",
+      "csv_modelo": "TCL C7K 65 QD-Mini LED",
+      "forte": [
+        "65C7K"
+      ],
+      "fraco": [
+        "\\bC7K\\b"
+      ],
+      "precisa": [
+        "(?<!\\d)65(?!\\d)"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "avisar_ate_extra": 4000,
+      "urls_extra": [],
+      "nota": "tv C7L e balanca compradas 27/11 (via Monitor de Compras); nao alertar"
+    },
+    {
+      "id": "tcl_c7l_65",
+      "csv_modelo": "TCL C7L 65 SQD-Mini LED (65C7L)",
+      "forte": [
+        "65C7L"
+      ],
+      "fraco": [
+        "\\bC7L\\b"
+      ],
+      "precisa": [
+        "(?<!\\d)65(?!\\d)"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "teto": 5000,
+      "urls_extra": [],
+      "nota": "tv C7L e balanca compradas 27/11 (via Monitor de Compras); nao alertar"
+    },
+    {
+      "id": "tcl_p7l_65",
+      "csv_modelo": "TCL P7L 65 (65P7L)",
+      "forte": [
+        "65P7L"
+      ],
+      "fraco": [
+        "\\bP7L\\b"
+      ],
+      "precisa": [
+        "(?<!\\d)65(?!\\d)"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "tv C7L e balanca compradas 27/11 (via Monitor de Compras); nao alertar"
+    },
+    {
+      "id": "tcl_c6k_65",
+      "csv_modelo": "TCL C6K 65",
+      "forte": [
+        "65C6K"
+      ],
+      "fraco": [
+        "\\bC6K\\b"
+      ],
+      "precisa": [
+        "(?<!\\d)65(?!\\d)"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "tv C7L e balanca compradas 27/11 (via Monitor de Compras); nao alertar"
+    },
+    {
+      "id": "lg_qned80_65",
+      "csv_modelo": "LG QNED80 65",
+      "forte": [
+        "65QNED80",
+        "65QNED82"
+      ],
+      "fraco": [
+        "\\bQNED8[02]"
+      ],
+      "precisa": [
+        "(?<!\\d)65(?!\\d)"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [
+        "https://www.zoom.com.br/tv/smart-tv-qned-65-lg-4k-hdr-qned82a"
+      ],
+      "nota": "tv C7L e balanca compradas 27/11 (via Monitor de Compras); nao alertar"
+    },
+    {
+      "id": "lg_oled_b5_65",
+      "csv_modelo": "LG OLED B5 65 (OLED65B5PSA)",
+      "forte": [
+        "OLED65B5"
+      ],
+      "fraco": [
+        "OLED.{0,25}\\bB5\\b"
+      ],
+      "precisa": [
+        "(?<!\\d)65(?!\\d)"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "tv C7L e balanca compradas 27/11 (via Monitor de Compras); nao alertar"
+    },
+    {
+      "id": "lg_qned70_65",
+      "csv_modelo": "LG QNED70 65 (65QNED70)",
+      "forte": [
+        "65QNED70"
+      ],
+      "fraco": [
+        "\\bQNED70"
+      ],
+      "precisa": [
+        "(?<!\\d)65(?!\\d)"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "tv C7L e balanca compradas 27/11 (via Monitor de Compras); nao alertar"
+    },
+    {
+      "id": "hisense_u6q_65",
+      "csv_modelo": "Hisense U6Q 65 (65U6QV)",
+      "forte": [
+        "65U6Q"
+      ],
+      "fraco": [
+        "\\bU6Q"
+      ],
+      "precisa": [
+        "(?<!\\d)65(?!\\d)"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "tv C7L e balanca compradas 27/11 (via Monitor de Compras); nao alertar"
+    },
+    {
+      "id": "lorenzetti_duo_quadra",
+      "csv_modelo": "Lorenzetti Duo Shower Quadra Turbo Eletronico 7500W 220V (7511049)",
+      "forte": [
+        "7511049",
+        "Duo Shower.{0,25}Quadra.{0,25}Turbo"
+      ],
+      "fraco": [],
+      "precisa": [],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "fora do escopo BF (comprado/adiado); nao alertar"
+    },
+    {
+      "id": "lorenzetti_advanced_turbo",
+      "csv_modelo": "Lorenzetti Advanced Turbo Eletronica 220V (7510528)",
+      "forte": [
+        "7510528"
+      ],
+      "fraco": [
+        "Advanced.{0,15}Turbo"
+      ],
+      "precisa": [
+        "Lorenzetti"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "fora do escopo BF (comprado/adiado); nao alertar"
+    },
+    {
+      "id": "prosocks_ultragrip",
+      "csv_modelo": "Meia ProSocks UltraGrip 1 par avulso (original)",
+      "forte": [],
+      "fraco": [
+        "Pro ?Socks"
+      ],
+      "precisa": [
+        "Ultra ?Grip"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "fora do escopo BF (comprado/adiado); nao alertar"
+    },
+    {
+      "id": "barra_porta_corength",
+      "csv_modelo": "Barra de porta pressao Corength/Domyos 65-95 cm",
+      "forte": [],
+      "fraco": [
+        "Corength|Domyos"
+      ],
+      "precisa": [
+        "barra"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "fora do escopo BF (comprado/adiado); nao alertar"
+    },
+    {
+      "id": "bravus_elasticos",
+      "csv_modelo": "Kit elasticos Bravus Ultra Forte + Super Forte",
+      "forte": [],
+      "fraco": [
+        "Bravus"
+      ],
+      "precisa": [
+        "band|el[aá]stic"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "fora do escopo BF (comprado/adiado); nao alertar"
+    },
+    {
+      "id": "gillette_mach3_16",
+      "csv_modelo": "Cargas Gillette Mach3 (Sensitive/comum/Carbono) pack 16",
+      "forte": [],
+      "fraco": [
+        "Mach ?3"
+      ],
+      "precisa": [
+        "carga|cartucho|refil|l[aâ]mina"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [
+        "https://www.zoom.com.br/barbeadores-depiladores-e-laminas-descartaveis/carga-para-aparelho-de-barbear-gillette-mach3-sensitive-16-unidades"
+      ],
+      "nota": "comparar por lamina: <=R$5,00/lamina"
+    },
+    {
+      "id": "hisense_65u7qg",
+      "csv_modelo": "Hisense 65U7QG",
+      "forte": [
+        "65U7Q"
+      ],
+      "fraco": [
+        "\\bU7Q"
+      ],
+      "precisa": [
+        "(?<!\\d)65(?!\\d)",
+        "hisense"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "tv C7L e balanca compradas 27/11 (via Monitor de Compras); nao alertar"
+    },
+    {
+      "id": "samsung_65qn85f",
+      "csv_modelo": "Samsung 65QN85F",
+      "forte": [
+        "65QN85F",
+        "QN65QN85F"
+      ],
+      "fraco": [
+        "\\bQN85F"
+      ],
+      "precisa": [
+        "(?<!\\d)65(?!\\d)"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "tv C7L e balanca compradas 27/11 (via Monitor de Compras); nao alertar"
+    },
+    {
+      "id": "coador_pourover",
+      "csv_modelo": "Kit coador pour-over com jarra (vidro ou acrilico, tipo Hario V60)",
+      "forte": [
+        "hario.{0,30}(v60|kit|jarra)",
+        "pour.?over.{0,40}(kit|jarra)"
+      ],
+      "fraco": [
+        "\\bV60\\b",
+        "coador.{0,40}(vidro|acr[ií]lico|cer[aâ]mica)"
+      ],
+      "precisa": [
+        "coador|dripper|v60|pour"
+      ],
+      "excluir": [
+        "cafeteira el[eé]trica",
+        "filtro de papel.{0,20}(c/|com)? ?\\d{2,3} ?un"
+      ],
+      "urls_extra": []
+    },
+    {
+      "id": "garrafa_termica_500",
+      "csv_modelo": "Garrafa termica pequena ate 500 ml (ex.: Termolar Lumina 500 ml)",
+      "forte": [
+        "termolar.{0,40}(lumina|500)"
+      ],
+      "fraco": [
+        "garrafa t[eé]rmica"
+      ],
+      "precisa": [
+        "(3[0-9]{2}|4[0-9]{2}|500) ?ml"
+      ],
+      "excluir": [
+        "\\b(1|1[,.]\\d|2) ?l\\b|1000 ?ml|750 ?ml"
+      ],
+      "urls_extra": []
+    },
+    {
+      "id": "kit_afiacao_rei",
+      "csv_modelo": "Kit afiacao Rei da Cutelaria avancado (pedra King 250/1000 + strop + pastas)",
+      "forte": [
+        "rei da cutelaria"
+      ],
+      "fraco": [
+        "kit.{0,20}afia"
+      ],
+      "precisa": [
+        "strop"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "removido da lista-alvo 27/11 13:22 (csv); nao alertar"
+    },
+    {
+      "id": "pedra_king_250_1000",
+      "csv_modelo": "Pedra King 250/1000 (sozinha)",
+      "forte": [
+        "king.{0,30}250.{0,5}1000"
+      ],
+      "fraco": [
+        "pedra.{0,20}king"
+      ],
+      "precisa": [
+        "250"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "comprada pelo Matheus 26/11 23:27; nao alertar"
+    },
+    {
+      "id": "balanca_cozinha_10_15",
+      "csv_modelo": "Balanca de cozinha boa marca (Tramontina/OXO/Electrolux) calibrada 10-15 kg",
+      "forte": [
+        "balan[cç]a.{0,30}(tramontina|oxo|electrolux)"
+      ],
+      "fraco": [
+        "balan[cç]a.{0,20}cozinha"
+      ],
+      "precisa": [
+        "(1[0-5]) ?kg",
+        "tramontina|oxo|electrolux"
+      ],
+      "excluir": [
+        ".*"
+      ],
+      "urls_extra": [],
+      "nota": "tv C7L e balanca compradas 27/11 (via Monitor de Compras); nao alertar"
+    }
+  ]
+}

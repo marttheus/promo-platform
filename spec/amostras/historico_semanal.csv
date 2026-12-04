@@ -1,0 +1,30 @@
+data_hora,produto,loja,preco_vitrine,preco_pix,preco_cartao,parcelas_sem_juros,cupom,desconto_cupom,preco_final,zoom_min_40d,zoom_mediana,ref_min_base,observacao
+2026-10-23 18:00,65P7L,Fast Shop,3499,,,,,0,3499,3254.76,3379.965,3464,
+2026-10-23 18:00,65QNED70A,Fast Shop,3649,,,,,0,3649,3578.76,3719.43,3579,
+2026-10-23 18:00,65M75H,Magazine Luiza,3633.87,,,,,0,3633.87,3633.87,3799.05,3686,"kit TV + soundbar HW-B400F na Magalu; Pix provável; cupons SSG300/INFLUDUPLA350 só se vendido e entregue pela Magalu, não confirmado no carrinho; ALERTA ENVIADO"
+2026-10-23 18:00,75P7L,Fast Shop,4699,,,,,0,4699,4449,4759.075000000001,4449,
+2026-10-23 18:00,75QNED70A,Fast Shop,4999,,,,,0,4999,4899,5319.05,,
+2026-10-23 18:00,75M75H,Magazine Luiza,5058.27,,,,,0,5058.27,4922.91,5299.9,,
+2026-10-23 18:00,OC4GM,Magazine Luiza,996.55,,,,,0,996.55,944.1,980.1,965,
+2026-10-23 18:00,OC8GM,Magazine Luiza,1440.57,,,,,0,1440.57,1214.1,1399,1441,
+2026-10-24 09:00,65P7L,Magazine Luiza,3464.01,3464.01,3848.9,10,,0,3464.01,3254.76,3379.965,3464,"cupom Magalu R$350 OFF acima de R$3.200 (app, vendido e entregue por Magalu) listado em sites de cupons mas não confirmado no carrinho; sem ele não é oferta boa"
+2026-10-24 09:00,65QNED70A,Fast Shop,3649,3649,,,,0,3649,3578.76,3719.43,3579,
+2026-10-24 09:00,65M75H,Magazine Luiza,3681.92,3681.92,4091,10,,0,3681.92,3633.87,3799.05,3686,"TV sozinha; kit com soundbar (R$3633,87) ignorado; Fast Shop R$3749 Pix / R$3988,30 cartão; cupons TEM5, 200OFF, AUDIO10 testados no carrinho Fast Shop: expirados"
+2026-10-24 09:00,75P7L,Fast Shop,4699,4699,,,,0,4699,4449,4759.075000000001,4449,
+2026-10-24 09:00,75QNED70A,Fast Shop,4999,4999,,,,0,4999,4899,5319.05,,
+2026-10-24 09:00,75M75H,Magazine Luiza,5058.27,5058.27,5439,10,,0,5058.27,4922.91,5299.9,,
+2026-10-24 09:00,OC4GM,Fast Shop,944.1,944.1,,,,0,944.1,944.1,980.1,965,
+2026-10-24 09:00,OC8GM,Magazine Luiza,1440.57,1440.57,1549,10,,0,1440.57,1214.1,1399,1441,
+2026-10-24 18:00,65P7L,Magazine Luiza,3464.01,3464.01,,,,0,3464.01,3254.76,3379.965,3464,"Amazon R$3419,05 Pix / R$3599 12x (busca web, não confirmado na página); acima do mín 40d R$3254,76 -> não é oferta"
+2026-10-24 18:00,65QNED70A,Fast Shop,3649,3649,,,,0,3649,3578.76,3719.43,3579,
+2026-10-24 18:00,65M75H,Magazine Luiza,3681.92,3681.92,,,,0,3681.92,3633.87,3799.05,3686,"TV sozinha (kit c/ soundbar R$3633,87 ignorado); Webcontinental R$3686,07; Fast Shop R$3749; Amazon R$3698,99 Pix (busca web); sem cupom novo"
+2026-10-24 18:00,75P7L,Fast Shop,4699,4699,,,,0,4699,4449,4759.075000000001,4449,
+2026-10-24 18:00,75QNED70A,Fast Shop,4999,4999,,,,0,4999,4899,5319.05,,
+2026-10-24 18:00,75M75H,Magazine Luiza,5058.27,5058.27,,,,0,5058.27,4922.91,5299.9,,
+2026-10-24 18:00,OC4GM,Fast Shop,944.1,944.1,,,,0,944.1,944.1,980.1,965,"empata com mín 40d, não abaixo"
+2026-10-24 18:00,OC8GM,Magazine Luiza,1440.57,1440.57,,,,0,1440.57,1214.1,1399,1441,
+2026-10-25 09:00,65P7L,Magazine Luiza,3464.01,3464.01,,,,0,3464.01,3254.76,3379.965,3464,"sem mudança; acima do mín 40d"
+2026-10-25 09:00,65QNED70A,Fast Shop,3649,3649,,,,0,3649,3578.76,3719.43,3579,
+2026-10-25 09:00,65M75H,Magazine Luiza,3681.92,3681.92,,,,0,3681.92,3633.87,3799.05,3686,"TV sozinha (kit c/ soundbar R$3633,87 ignorado); Webcontinental R$3686,07; Fast Shop R$3749; cupons SSG300/INFLUDUPLA350/200OFF/AUDIO10 seguem os mesmos já vistos (não confirmados/expirados)"
+2026-10-25 09:00,75P7L,Fast Shop,4699,4699,,,,0,4699,4449,4749.05,4449,
+2026-10-25 09:00,75QNED70A,Fast Shop,4999,4999,,,,0,4999,4899,5319.05,,

@@ -1,0 +1,7 @@
+/target/
+/.venv-spec/
+/.spec-run/
+/dados/
+node_modules/
+*.db
+*.db-journal

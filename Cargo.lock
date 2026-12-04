@@ -682,6 +682,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "promo-motor"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "promo-core",
+ "promo-fontes",
+ "promo-store",
+]
+
+[[package]]
 name = "promo-store"
 version = "0.1.0"
 dependencies = [

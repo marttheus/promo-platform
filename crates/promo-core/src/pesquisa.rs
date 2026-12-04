@@ -94,10 +94,47 @@ fn limpar(s: &str, max: usize) -> String {
 
 impl PesquisaBruta {
     /// Fronteira: valores em centavos, fontes só com link http(s), alvo coerente.
+    /// Número sem fonte não passa: o "menor visto" tem de aparecer numa fonte, senão
+    /// vira o menor preço com fonte; e sem duas fontes com preço a confiança não é alta.
     pub fn validar(self) -> Result<PesquisaPreco, ErroPesquisa> {
         let preco_alvo = reais(self.preco_alvo, "preco_alvo")?;
-        let menor_visto = self.menor_preco_visto.map(|v| reais(v, "menor_preco_visto")).transpose()?;
+        let menor_ia = self.menor_preco_visto.map(|v| reais(v, "menor_preco_visto")).transpose()?;
         let preco_tipico = self.preco_tipico.map(|v| reais(v, "preco_tipico")).transpose()?;
+
+        let fontes: Vec<Fonte> = self
+            .fontes
+            .into_iter()
+            .filter(|f| url_ok(f.url.trim()))
+            .map(|f| Fonte {
+                url: f.url.trim().to_string(),
+                descricao: limpar(&f.descricao, 200),
+                preco: f.preco.and_then(Centavos::de_f64).filter(|c| c.0 >= 100),
+                quando: f.quando.map(|q| limpar(&q, 40)).filter(|q| !q.is_empty()),
+            })
+            .take(10)
+            .collect();
+        if fontes.is_empty() {
+            return Err(ErroPesquisa::SemFonte);
+        }
+
+        let com_preco: Vec<Centavos> = fontes.iter().filter_map(|f| f.preco).collect();
+        let menor_fontes = com_preco.iter().min().copied();
+        // Tolerância de R$ 1 para arredondamento.
+        let tem_fonte = |m: Centavos| com_preco.iter().any(|p| (p.0 - m.0).abs() <= 100);
+        let mut ressalvas = Vec::new();
+        let menor_visto = match menor_ia {
+            Some(m) if tem_fonte(m) => Some(m),
+            Some(m) => {
+                ressalvas.push(format!("menor preço citado ({m}) sem fonte foi descartado"));
+                menor_fontes
+            }
+            None => menor_fontes,
+        };
+        let mut confianca = self.confianca;
+        if confianca == Confianca::Alta && com_preco.len() < 2 {
+            confianca = Confianca::Media;
+            ressalvas.push("confiança reduzida: menos de duas fontes com preço".into());
+        }
 
         if let (Some(m), Some(t)) = (menor_visto, preco_tipico)
             && m > t
@@ -116,29 +153,17 @@ impl PesquisaBruta {
             return Err(ErroPesquisa::Incoerente(format!("alvo {preco_alvo} menos da metade do menor visto {m}")));
         }
 
-        let fontes: Vec<Fonte> = self
-            .fontes
-            .into_iter()
-            .filter(|f| url_ok(f.url.trim()))
-            .map(|f| Fonte {
-                url: f.url.trim().to_string(),
-                descricao: limpar(&f.descricao, 200),
-                preco: f.preco.and_then(Centavos::de_f64).filter(|c| c.0 >= 100),
-                quando: f.quando.map(|q| limpar(&q, 40)).filter(|q| !q.is_empty()),
-            })
-            .take(10)
-            .collect();
-        if fontes.is_empty() {
-            return Err(ErroPesquisa::SemFonte);
+        let mut justificativa = limpar(&self.justificativa, 1500);
+        if !ressalvas.is_empty() {
+            justificativa.push_str(&format!(" [verificação: {}]", ressalvas.join("; ")));
         }
-
         Ok(PesquisaPreco {
             produto: limpar(&self.produto, 200),
             preco_alvo,
             menor_visto,
             preco_tipico,
-            confianca: self.confianca,
-            justificativa: limpar(&self.justificativa, 1500),
+            confianca,
+            justificativa,
             fontes,
         })
     }
@@ -190,8 +215,24 @@ mod testes {
         b.preco_alvo = f64::NAN;
         assert!(matches!(b.validar(), Err(ErroPesquisa::PrecoInvalido(_))));
         let mut b = bruta();
-        b.menor_preco_visto = Some(400.0);
+        b.preco_tipico = Some(200.0); // menor visto (219,99, com fonte) acima do típico
+        b.preco_alvo = 199.0;
         assert!(matches!(b.validar(), Err(ErroPesquisa::Incoerente(_))));
+    }
+
+    #[test]
+    fn menor_visto_sem_fonte_vira_o_menor_com_fonte() {
+        // Caso real (2026-12-04): a IA citou R$ 256,49 "dos resultados de busca", sem link.
+        let mut b = bruta();
+        b.preco_alvo = 254.99;
+        b.menor_preco_visto = Some(256.49);
+        b.preco_tipico = Some(299.99);
+        b.confianca = Confianca::Alta;
+        let p = b.validar().unwrap();
+        assert_eq!(p.menor_visto, Some(Centavos(21999)));
+        assert_eq!(p.confianca, Confianca::Media);
+        assert!(p.justificativa.contains("sem fonte foi descartado"));
+        assert!(p.justificativa.contains("confiança reduzida"));
     }
 
     #[test]

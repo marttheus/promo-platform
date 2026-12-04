@@ -270,7 +270,8 @@ por exemplo em comparadores e históricos (Zoom, Buscapé, Google Shopping), em 
 promoções (Promobit, Pelando, Pechinchou) e nas lojas. Considere o preço à vista/Pix.
 
 Regras:
-- Não invente números: todo preço que você usar precisa ter vindo de uma fonte com link.
+- Não invente números: todo preço que você usar (inclusive o menor_preco_visto) precisa estar em `fontes`, com o link da página onde aparece e o valor no campo `preco`.
+- Em `fontes` só entra o mesmo produto: outro tamanho, modelo ou kit fica de fora.
 - Se uma página bloquear o acesso, não tente contornar; use outra fonte.
 - Ignore usados, recondicionados, importados sem garantia e variações diferentes do produto.
 - preco_alvo: um preço bom mas realista, que já apareceu ou costuma aparecer em promoções \
@@ -286,6 +287,8 @@ Responda só com o JSON pedido."
 pub struct Resultado {
     pub pesquisa: PesquisaPreco,
     pub custo_usd: Option<f64>,
+    /// Saída crua do `claude -p`, para guardar como fixture.
+    pub bruto: String,
 }
 
 pub fn pesquisar_preco(exec: &dyn Executor, produto: &str, detalhes: &str) -> Result<Resultado, ErroIa> {
@@ -297,7 +300,7 @@ pub fn pesquisar_preco(exec: &dyn Executor, produto: &str, detalhes: &str) -> Re
     let saida = exec.executar(&prompt_pesquisa(produto, &detalhes), SCHEMA_PESQUISA)?;
     let (valor, custo_usd) = ler_envelope(&saida)?;
     let bruta: PesquisaBruta = serde_json::from_value(valor).map_err(|e| ErroIa::Formato(e.to_string()))?;
-    Ok(Resultado { pesquisa: bruta.validar()?, custo_usd })
+    Ok(Resultado { pesquisa: bruta.validar()?, custo_usd, bruto: saida })
 }
 
 #[cfg(test)]

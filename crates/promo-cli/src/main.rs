@@ -98,6 +98,9 @@ enum AcaoIa {
         /// Modelo do Claude (ex.: sonnet, opus); padrão: o da conta
         #[arg(long)]
         modelo: Option<String>,
+        /// Grava a saída crua do claude neste arquivo (para virar fixture de teste)
+        #[arg(long)]
+        salvar_bruto: Option<PathBuf>,
     },
     /// Pesquisas já feitas
     Historico {
@@ -325,7 +328,7 @@ fn main() -> Result<()> {
                     );
                 }
             }
-            AcaoIa::Preco { produto, detalhes, monitor, aplicar, dry_run, modelo } => {
+            AcaoIa::Preco { produto, detalhes, monitor, aplicar, dry_run, modelo, salvar_bruto } => {
                 let cfg = monitor.map(|id| store.monitor(id)).transpose()?;
                 let produto = match (produto, &cfg) {
                     (Some(p), _) => p,
@@ -344,6 +347,9 @@ fn main() -> Result<()> {
                 let exec = promo_ia::ClaudeCli::novo(modelo)?;
                 eprintln!("pesquisando \"{produto}\" com o Claude Code (pode levar alguns minutos)...");
                 let r = promo_ia::pesquisar_preco(&exec, &produto, &detalhes)?;
+                if let Some(arq) = &salvar_bruto {
+                    std::fs::write(arq, &r.bruto).with_context(|| format!("gravando {}", arq.display()))?;
+                }
                 imprimir_pesquisa(&r.pesquisa);
                 if let Some(c) = r.custo_usd {
                     println!("    custo estimado: US$ {c:.2}");

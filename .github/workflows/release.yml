@@ -1,0 +1,60 @@
+# Publica o instalador quando uma tag vX.Y.Z chega ao GitHub (veja scripts/lancar-versao.ps1).
+# Gera Promo_X.Y.Z_x64-setup.exe, a assinatura (.sig) e o latest.json que o app consulta
+# para saber se há versão nova.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Confere a tag com a versão do Cargo.toml e lê as notas
+        id: versao
+        shell: bash
+        run: |
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          v=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="promo-app") | .version')
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::A tag $GITHUB_REF_NAME não bate com a versão $v do Cargo.toml"
+            exit 1
+          fi
+          notas=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")
+          [ -n "$notas" ] || notas="Versão $v"
+          { echo 'notas<<FIM_NOTAS'; echo "$notas"; echo 'FIM_NOTAS'; } >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Testes
+        run: cargo test --workspace --locked
+
+      - name: Dependências do Tauri CLI
+        working-directory: app
+        run: npm ci
+
+      - name: Gera, assina e publica
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: app
+          tagName: ${{ github.ref_name }}
+          releaseName: Promo ${{ github.ref_name }}
+          releaseBody: ${{ steps.versao.outputs.notas }}
+          releaseDraft: false
+          prerelease: false

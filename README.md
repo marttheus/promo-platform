@@ -32,7 +32,7 @@ computador: sem conta, sem servidor, sem anúncio.
 
 ## Instalar
 
-1. Baixe `Promo_x.y.z_x64-setup.exe` na página de releases e execute. Não precisa de administrador.
+1. Baixe `Promo_x.y.z_x64-setup.exe` na [página de releases](https://github.com/marttheus/promo-platform/releases/latest) e execute. Não precisa de administrador.
    O instalador não é assinado digitalmente; o Windows SmartScreen pode pedir "Mais informações →
    Executar assim mesmo".
 2. O Promo abre com 10 canais de promoção já cadastrados (dá para trocar na aba **Canais**).
@@ -40,6 +40,10 @@ computador: sem conta, sem servidor, sem anúncio.
 4. Em **Ajustes**: iniciar com o Windows, intervalo de varredura e a conexão (opcional) com o Claude.
 
 Fechar a janela deixa o app na bandeja; para sair, use o menu do ícone.
+
+**Atualizações:** o app procura versão nova ao abrir e a cada 6 h. Quando há, aparece uma faixa
+no topo da janela com **Atualizar agora**; nada é instalado sem esse clique. O instalador baixado
+só roda se a assinatura bater com a chave pública embutida no app.
 
 ### Conectar o Claude (opcional)
 
@@ -56,7 +60,7 @@ valores coerentes; o alvo só vai para o monitor quando você clica em usar.
 
 Os dados ficam em `%APPDATA%\promo-platform\promo.db` (SQLite). O app acessa apenas
 `t.me/s/<canal>` dos canais cadastrados, a busca do Pelando (se ligada) e, se você ativar, o Claude
-Code da sua máquina.
+Code da sua máquina, além de `github.com` para procurar atualizações.
 
 ## Para desenvolvedores
 
@@ -83,3 +87,19 @@ cd app; npm install; npx tauri build      # gera o instalador em target\release\
 executável do Claude Code.
 
 Licença MIT.
+
+### Lançar uma versão
+
+O CI (`.github/workflows/ci.yml`) roda testes e clippy a cada push. Para publicar:
+
+```powershell
+.\scripts\lancar-versao.ps1 0.2.0 "O que mudou nesta versão"
+```
+
+O script troca a versão nos `Cargo.toml`/`package.json`, faz o commit, cria a tag `v0.2.0` com as
+notas e envia. O workflow `release.yml` gera o instalador, assina com a chave do updater e publica
+a release com o `latest.json` que os apps instalados consultam.
+
+A chave privada fica fora do repositório (`%USERPROFILE%\.tauri\promo-updater.key`) e no secret
+`TAURI_SIGNING_PRIVATE_KEY` do GitHub. **Se ela se perder, os apps instalados não aceitam mais
+atualizações** (seria preciso reinstalar à mão uma versão com chave nova): guarde uma cópia.

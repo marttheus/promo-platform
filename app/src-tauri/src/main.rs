@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod atualizacao;
 mod comandos;
 mod contador;
 mod popup;
@@ -88,8 +89,10 @@ fn main() {
             Some(vec![ARG_MINIMIZADO]),
         ))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             app.manage(popup::FilaPopup::default());
+            app.manage(atualizacao::Atualizacao::default());
             let store = Store::abrir(&banco)?;
             store.semear_canais_iniciais()?;
             let pausado = vigia::pausado(&store);
@@ -99,6 +102,7 @@ fn main() {
             let item = criar_bandeja(app.handle(), pausado)?;
             app.manage(ItemPausa(item));
             contador::mostrar(app.handle(), nao_lidos);
+            atualizacao::iniciar(app.handle().clone());
             if !std::env::args().any(|a| a == ARG_MINIMIZADO) {
                 mostrar(app.handle());
             }
@@ -146,6 +150,9 @@ fn main() {
             comandos::posicionar_popup,
             comandos::fechar_popup,
             comandos::mostrar_janela,
+            comandos::atualizacao_status,
+            comandos::verificar_atualizacao,
+            comandos::instalar_atualizacao,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o app");

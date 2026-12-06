@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Promo",
-  "version": "0.1.0",
   "identifier": "dev.promo-platform.app",
   "build": {
     "frontendDist": "../ui"
@@ -48,6 +47,18 @@
           "PortugueseBR"
         ],
         "displayLanguageSelector": false
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFDODIzREJENjIzMzgwNkQKUldSdGdETml2VDJDSEhHajZMWXRFcVcwYktMR2xBZUJVTisyUHdzTGxKUTRrdjRnQTJzZlA0ZVgK",
+      "endpoints": [
+        "https://github.com/marttheus/promo-platform/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

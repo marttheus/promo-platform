@@ -692,6 +692,57 @@ async function carregarCupons() {
 }
 $("#cupons-dias").addEventListener("change", carregarCupons);
 
+// ---------- atualização ----------
+
+let atualizacao = { atual: "", disponivel: null };
+let instalando = false;
+
+function desenharAtualizacao() {
+  const d = atualizacao.disponivel;
+  $("#at-atual").textContent = atualizacao.atual;
+  $("#at-situacao").classList.toggle("ok", !d);
+  $("#at-situacao").textContent = d
+    ? `Versão ${d.versao} disponível (você tem a ${atualizacao.atual}).`
+    : `Versão ${atualizacao.atual}.`;
+  $("#at-notas").hidden = !d?.notas;
+  $("#at-notas").textContent = d?.notas ?? "";
+  $("#at-instalar").hidden = !d;
+  $("#faixa-atualizacao").hidden = !d;
+  if (d && !instalando) $("#faixa-texto").textContent = `Versão ${d.versao} do Promo disponível.`;
+}
+
+async function verificarAtualizacao() {
+  const b = $("#at-verificar");
+  b.disabled = true;
+  try {
+    atualizacao = await chamar("verificar_atualizacao");
+    desenharAtualizacao();
+    if (!atualizacao.disponivel) aviso("Você já está na versão mais recente");
+  } catch {
+    /* erro já mostrado */
+  } finally {
+    b.disabled = false;
+  }
+}
+
+async function instalarAtualizacao() {
+  if (instalando) return;
+  instalando = true;
+  for (const b of [$("#at-instalar"), $("#faixa-instalar")]) b.disabled = true;
+  $("#faixa-texto").textContent = "Baixando a atualização…";
+  try {
+    await chamar("instalar_atualizacao");
+  } catch {
+    instalando = false;
+    for (const b of [$("#at-instalar"), $("#faixa-instalar")]) b.disabled = false;
+    desenharAtualizacao();
+  }
+}
+
+$("#at-verificar").addEventListener("click", verificarAtualizacao);
+$("#at-instalar").addEventListener("click", instalarAtualizacao);
+$("#faixa-instalar").addEventListener("click", instalarAtualizacao);
+
 // ---------- início ----------
 
 const carregar = {
@@ -721,4 +772,14 @@ const carregar = {
   await listen("alertas-novos", () => carregarAlertas());
   await listen("status", (ev) => !ev.payload.rodando && abaAtual === "cupons" && carregarCupons());
   await listen("alertas-lidos", () => carregarAlertas());
+  atualizacao = await invoke("atualizacao_status");
+  desenharAtualizacao();
+  await listen("atualizacao", (ev) => {
+    atualizacao = ev.payload;
+    desenharAtualizacao();
+  });
+  await listen("atualizacao-progresso", (ev) => {
+    const pct = ev.payload;
+    $("#faixa-texto").textContent = pct == null ? "Baixando a atualização…" : `Baixando a atualização… ${pct}%`;
+  });
 })();

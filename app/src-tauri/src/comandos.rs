@@ -2,6 +2,7 @@
 //! valores em reais, termos, canais, links.
 
 use crate::Estado;
+use crate::atualizacao;
 use crate::popup;
 use crate::vigia::{self, Ordem, Status};
 use chrono::{DateTime, Utc};
@@ -658,4 +659,21 @@ mod testes {
         assert!(link_seguro("javascript:alert(1)").is_err());
         assert!(link_seguro("https://x.com/a b").is_err());
     }
+}
+
+// ---------- atualização ----------
+
+#[tauri::command]
+pub fn atualizacao_status(app: AppHandle) -> atualizacao::AtualizacaoView {
+    atualizacao::view(&app)
+}
+
+#[tauri::command]
+pub async fn verificar_atualizacao(app: AppHandle) -> R<atualizacao::AtualizacaoView> {
+    atualizacao::verificar(&app).await
+}
+
+#[tauri::command]
+pub async fn instalar_atualizacao(app: AppHandle) -> R<()> {
+    atualizacao::instalar(&app).await
 }

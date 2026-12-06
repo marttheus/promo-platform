@@ -24,6 +24,11 @@
     <button role="tab" data-aba="ajustes" aria-selected="false">Ajustes</button>
   </nav>
 
+  <div id="faixa-atualizacao" class="faixa-atualizacao" role="status" hidden>
+    <span id="faixa-texto"></span>
+    <button id="faixa-instalar" type="button">Atualizar agora</button>
+  </div>
+
   <main>
     <section id="aba-alertas" class="aba" role="tabpanel">
       <div class="barra">
@@ -99,6 +104,18 @@
         </div>
         <p class="ajuda">Fechar a janela não encerra o app: ele continua na bandeja. Para sair, use o menu do ícone.</p>
         <p class="ajuda">Banco de dados: <code id="aj-banco"></code></p>
+      </div>
+
+      <h2 class="sub">Atualização</h2>
+      <div class="cartao ajustes">
+        <p id="at-situacao" class="status-ia">Versão <span id="at-atual"></span></p>
+        <p id="at-notas" class="ajuda" hidden></p>
+        <div class="linha-ia">
+          <button id="at-instalar" type="button" hidden>Atualizar agora</button>
+          <button id="at-verificar" type="button" class="sec">Procurar atualização</button>
+        </div>
+        <p class="ajuda">O app procura versões novas sozinho ao abrir e a cada 6 horas, mas só instala quando
+          você clica. O instalador é conferido pela assinatura do projeto antes de rodar.</p>
       </div>
 
       <h2 class="sub">Busca nas lojas</h2>

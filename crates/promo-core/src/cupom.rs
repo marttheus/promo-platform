@@ -19,7 +19,7 @@ static URL: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)https?://\S+"));
 static MENCIONA: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)\b(?:cupo(?:m|ns)|c[oó]digo|coupon)\b"));
 /// Código logo depois de "cupom:", "código", "use o cupom" (o código mantém a caixa original).
 static APOS_PALAVRA: LazyLock<Regex> = LazyLock::new(|| {
-    rx(r#"(?i:\b(?:cupom|c[oó]digo|code)\b)\s*[:\-–—]?\s*[`"'*]?([A-Za-z0-9_\-]{4,22})\b"#)
+    rx(r#"(?i:\b(?:cupo(?:m|ns)(?:\s+(?:no|do|pelo)\s+app)?|c[oó]digo|code)\b)\s*[:\-–—]?\s*[`"'*]?([A-Za-z0-9_\-]{4,22})\b"#)
 });
 /// Código sozinho numa linha (como os canais costumam postar), aceitando emoji em volta (`🎟️ VFMELI`).
 static SOZINHO: LazyLock<Regex> = LazyLock::new(|| {
@@ -44,17 +44,67 @@ static OFF_REAIS: LazyLock<Regex> = LazyLock::new(|| {
 static OFF_PCT: LazyLock<Regex> =
     LazyLock::new(|| rx(r"(?i)(\d{1,2})\s*%\s*(?:de\s+)?(?:off\b|desconto|desc\b)"));
 static TETO: LazyLock<Regex> = LazyLock::new(|| {
-    rx(r"(?i)(?:limit(?:e|ado|ada)\s*(?:de|a|em)?|teto\s*(?:de)?|desconto\s+m[aá]ximo|m[aá]ximo\s+de)\s*:?\s*R\$\s*(NUM)")
+    rx(r"(?i)(?:limit(?:e|ado|ada)\s*(?:de|a|em)?|teto\s*(?:de)?|desconto\s+m[aá]ximo|m[aá]x(?:imo)?\.?\s*(?:de)?)\s*:?\s*R\$\s*(NUM)")
 });
 static MINIMO: LazyLock<Regex> = LazyLock::new(|| {
     rx(r"(?i)(?:acima\s+de|compras?\s+(?:a\s+partir\s+)?de|compra\s+m[ií]nima\s*:?|m[ií]nimo\s*(?:de)?\s*:?|(?:off|desconto)\s+em)\s*R\$\s*(NUM)")
 });
+/// "R$150 OFF em 1199: MELIQDA" (mínimo sem "R$", só com 3+ dígitos para não pegar "em 2 produtos").
+static MINIMO_SEM_RS: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"(?i)(?:off|desconto)\s+em\s+(\d{1,3}(?:\.\d{3})+|\d{3,5})\b"));
 static HORARIO: LazyLock<Regex> = LazyLock::new(|| {
     rx(r"(?i)(?:\b(?:[àa]s|a\s+partir\s+d[ae]s?|liberad[oa]s?|libera|hoje|amanh[aã])\s+(?:[01]?\d|2[0-3])\s*(?:h|:)\s*[0-5]?\d?\b)|meia[- ]noite|\b(?:[01]?\d|2[0-3]):[0-5]\d\b")
 });
 static CARTAO: LazyLock<Regex> = LazyLock::new(|| {
     rx(r"(?i)cart[aã]o\s+(mercado\s*pago|mp\b|nubank|inter\b|ita[uú]|santander|bradesco|caixa|c6|picpay|elo\b|visa|mastercard)")
 });
+
+/// Condições que valem para o post todo, com o rótulo mostrado ao usuário.
+static CONDICOES_FIXAS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+    vec![
+        (rx(r"(?i)\bapp\b|aplicativo"), "só no app"),
+        (
+            rx(r"(?i)(?:exclusiv[oa]s?|assinantes?|membros?)\s+(?:para\s+|do\s+)?(?:novos\s+assinantes\s+)?prime\b|\bprime\s+comprando|primeira\s+compra\s+prime"),
+            "só para assinantes Prime",
+        ),
+        (rx(r"(?i)meli\s*\+|meli\s+mais\b"), "só para assinantes Meli+"),
+        (rx(r"(?i)primeira\s+compra|novos?\s+(?:clientes?|usu[aá]rios?|compradores?)"), "só na primeira compra"),
+        (rx(r"(?i)lojas?\s+oficia(?:l|is)"), "só em lojas oficiais"),
+        (
+            rx(r"(?i)selecionad[oa]s|participantes|lista\s+de\s+produtos|list[aã]o\s+de\s+produtos|produtos\s+da\s+lista"),
+            "só em produtos selecionados",
+        ),
+        (rx(r"(?i)site\s+todo|loja\s+toda|qualquer\s+produto"), "vale no site todo"),
+        (
+            rx(r"(?i)\b(?:ative|ativar|resgate|resgatar|adicione|add|destaque|aperte)\b"),
+            "precisa resgatar/ativar o cupom antes",
+        ),
+        (
+            rx(r"(?i)esgota|quantidade\s+limitada|primeiros\s+\d+|poucas\s+unidades|limitado\s+a\s+\d+\s+(?:usos|resgates|cupons)"),
+            "quantidade limitada",
+        ),
+        (
+            rx(r"(?i)\b(?:apenas|somente|s[oó])\s+(?:no\s+|via\s+)?pix\b|pagamento\s+[àa]\s+vista"),
+            "só no Pix/à vista",
+        ),
+    ]
+});
+static VALIDADE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"(?i)(?:v[aá]lid[oa]|vale)\s+at[eé]\s+[^\n.,!]{2,25}|\bexpira\s+[^\n.,!]{2,20}|\b\d{1,2}\s*h\s+expira|\bat[eé]\s+(?:hoje|amanh[aã])\b|\bs[oó]\s+hoje\b")
+});
+static USO_POR: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"(?i)\b\d+\s*(?:uso|vez(?:es)?)\s+por\s+(?:cpf|cliente|conta|pessoa|usu[aá]rio)|\buso\s+[úu]nico")
+});
+/// "Válido em itens de ferramentas e construção."
+static VALIDO_EM: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"(?i)v[aá]lid[oa]\s+(?:em|para|nos?|nas?)\s+(?:itens\s+(?:de\s+)?)?([^\n.!]{3,50})")
+});
+/// Texto entre parênteses na linha do código: "(Eletrônicos)", "(Exclusivo Meli+)".
+static PARENTESES: LazyLock<Regex> = LazyLock::new(|| rx(r"\(([^()\n]{3,40})\)"));
+static PARENTESES_RUIDO: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)r\$|limit|\d+\s*x\b|consult|^\s*pix|^\s*app\s*$"));
+/// "25% off em Eletrônicos - 25IMPERDIVEL": categoria depois de "off em".
+static OFF_EM_CATEGORIA: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"(?i)\b(?:off|desconto)\s+em\s+(\p{L}[\p{L} ]{2,30}?)\s*(?:[,:\-–—(]|$)"));
 
 /// Palavras em maiúsculas que aparecem nos posts e nunca são o código.
 const NAO_E_CODIGO: &[&str] = &[
@@ -99,6 +149,12 @@ pub struct InfoCupom {
     pub teto: Option<Centavos>,
     pub horario_marcado: bool,
     pub exige_cartao: Option<String>,
+    /// Condições que valem para o post todo ("só no app", "só para assinantes Prime"...).
+    #[serde(default)]
+    pub condicoes: Vec<String>,
+    /// Um item por código, na mesma ordem de `codigos`, com o que a linha dele diz.
+    #[serde(default)]
+    pub detalhes: Vec<DetalheCodigo>,
 }
 
 impl InfoCupom {
@@ -113,9 +169,7 @@ impl InfoCupom {
     pub fn chave(&self, loja: Option<&str>) -> String {
         let loja = loja.unwrap_or("?");
         if !self.codigos.is_empty() {
-            let mut c = self.codigos.clone();
-            c.sort();
-            return format!("cupom:{}", c.join("|"));
+            return chave_de_codigos(self.codigos.iter().map(String::as_str));
         }
         format!(
             "cupom:{loja}:{}:{}:{}",
@@ -123,6 +177,88 @@ impl InfoCupom {
             self.off_pct.unwrap_or(0),
             self.minimo.map(|v| v.0).unwrap_or(0)
         )
+    }
+
+    /// O post inteiro como um detalhe (para post de um código só, sem preço de produto).
+    pub fn como_detalhe(&self) -> DetalheCodigo {
+        DetalheCodigo {
+            off_reais: self.off_reais,
+            off_pct: self.off_pct,
+            minimo: self.minimo,
+            teto: self.teto,
+            ..Default::default()
+        }
+    }
+}
+
+/// `cupom:A|B` com os códigos em ordem alfabética.
+pub fn chave_de_codigos<'a>(codigos: impl Iterator<Item = &'a str>) -> String {
+    let mut c: Vec<&str> = codigos.collect();
+    c.sort_unstable();
+    format!("cupom:{}", c.join("|"))
+}
+
+/// Um código do post e o que vale para ele. Em lista de cupons ("Listão") cada linha tem
+/// valor, mínimo e categoria próprios; o valor do post inteiro misturaria tudo.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetalheCodigo {
+    pub codigo: String,
+    pub off_reais: Option<Centavos>,
+    pub off_pct: Option<u8>,
+    pub minimo: Option<Centavos>,
+    pub teto: Option<Centavos>,
+    /// Condições da linha do código: categoria, "Exclusivo Meli+"...
+    #[serde(default)]
+    pub condicoes: Vec<String>,
+    /// Preenchido pelo motor quando o valor não está neste post mas já foi visto num post
+    /// do próprio cupom: de onde veio (canal e quando).
+    #[serde(default)]
+    pub conferido_em: Option<String>,
+    /// Preenchido pelo motor: em quantas ofertas de produto diferentes o código já apareceu.
+    #[serde(default)]
+    pub visto_em_ofertas: u32,
+}
+
+impl DetalheCodigo {
+    pub fn tem_valor(&self) -> bool {
+        self.off_reais.is_some() || self.off_pct.is_some()
+    }
+
+    /// "R$ 100,00 OFF · mínimo R$ 999,00 · limite R$ 150,00 · Eletrônicos"
+    pub fn resumo(&self) -> String {
+        let mut p = Vec::new();
+        if let Some(v) = self.off_reais {
+            p.push(format!("{v} OFF"));
+        }
+        if let Some(v) = self.off_pct {
+            p.push(format!("{v}% OFF"));
+        }
+        if !self.tem_valor() {
+            p.push("valor não informado".into());
+        }
+        if let Some(m) = self.minimo {
+            p.push(format!("mínimo {m}"));
+        }
+        if let Some(t) = self.teto {
+            p.push(format!("limite {t}"));
+        }
+        p.extend(self.condicoes.iter().cloned());
+        p.join(" · ")
+    }
+
+    /// Completa o que falta com o que se sabe de outro lugar (post do cupom, post inteiro).
+    pub fn completar(&mut self, de: &DetalheCodigo) {
+        if !self.tem_valor() {
+            self.off_reais = de.off_reais;
+            self.off_pct = de.off_pct;
+        }
+        self.minimo = self.minimo.or(de.minimo);
+        self.teto = self.teto.or(de.teto);
+        for c in &de.condicoes {
+            if !self.condicoes.contains(c) {
+                self.condicoes.push(c.clone());
+            }
+        }
     }
 }
 
@@ -168,17 +304,141 @@ pub fn extrair_cupom(texto: &str) -> InfoCupom {
         }
     }
 
-    let max_reais = |re: &Regex| re.captures_iter(&sem_url).filter_map(|c| Centavos::parse_brl(&c[1])).max();
+    let valores = Valores::de(&sem_url);
+    let detalhes = codigos
+        .iter()
+        .map(|c| detalhe_do_codigo(&sem_url, c, &codigos))
+        .collect();
     InfoCupom {
-        codigos,
         menciona_cupom: menciona,
-        off_reais: max_reais(&OFF_REAIS),
-        off_pct: OFF_PCT.captures_iter(&sem_url).filter_map(|c| c[1].parse::<u8>().ok()).filter(|p| *p > 0).max(),
-        minimo: MINIMO.captures(&sem_url).and_then(|c| Centavos::parse_brl(&c[1])),
-        teto: max_reais(&TETO),
+        off_reais: valores.off_reais,
+        off_pct: valores.off_pct,
+        minimo: valores.minimo,
+        teto: valores.teto,
         horario_marcado: menciona && HORARIO.is_match(&sem_url),
         exige_cartao: CARTAO.captures(&sem_url).map(|c| c[1].to_lowercase()),
+        condicoes: if menciona { condicoes_do_post(&sem_url) } else { Vec::new() },
+        detalhes,
+        codigos,
     }
+}
+
+#[derive(Debug, Default)]
+struct Valores {
+    off_reais: Option<Centavos>,
+    off_pct: Option<u8>,
+    minimo: Option<Centavos>,
+    teto: Option<Centavos>,
+}
+
+impl Valores {
+    fn de(t: &str) -> Self {
+        let max_reais = |re: &Regex| re.captures_iter(t).filter_map(|c| Centavos::parse_brl(&c[1])).max();
+        Valores {
+            off_reais: max_reais(&OFF_REAIS),
+            off_pct: OFF_PCT.captures_iter(t).filter_map(|c| c[1].parse::<u8>().ok()).filter(|p| *p > 0).max(),
+            minimo: MINIMO
+                .captures(t)
+                .or_else(|| MINIMO_SEM_RS.captures(t))
+                .and_then(|c| Centavos::parse_brl(&c[1])),
+            teto: max_reais(&TETO),
+        }
+        .sem_teto_como_valor()
+    }
+
+    /// "30% OFF, máx de R$55 OFF": o "R$ 55 OFF" é o limite do percentual, não outro desconto.
+    fn sem_teto_como_valor(mut self) -> Self {
+        if self.off_pct.is_some() && self.off_reais.is_some() && self.off_reais == self.teto {
+            self.off_reais = None;
+        }
+        self
+    }
+
+    fn tem_valor(&self) -> bool {
+        self.off_reais.is_some() || self.off_pct.is_some()
+    }
+}
+
+/// Valor e condições de um código, lidos na linha dele; se a linha só tem o código
+/// ("Use o Cupom:\nVFMELI"), nas até 3 linhas de cima que não são de outro código.
+fn detalhe_do_codigo(texto: &str, codigo: &str, todos: &[String]) -> DetalheCodigo {
+    let linhas: Vec<&str> = texto.lines().collect();
+    let tem_codigo = |l: &str, c: &str| l.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')).any(|p| p == c);
+    let mut d = DetalheCodigo { codigo: codigo.to_string(), ..Default::default() };
+    let Some(i) = linhas.iter().position(|l| tem_codigo(l, codigo)) else { return d };
+    let de_outro = |l: &str| todos.iter().any(|c| c != codigo && tem_codigo(l, c));
+    let mut origem = vec![linhas[i]];
+    if !Valores::de(linhas[i]).tem_valor()
+        && let Some(acima) = linhas[i.saturating_sub(3)..i]
+            .iter()
+            .rev()
+            .take_while(|l| !de_outro(l))
+            .find(|l| Valores::de(l).tem_valor())
+    {
+        origem.push(acima);
+    }
+    let juntas = origem.join("\n");
+    let v = Valores::de(&juntas);
+    d.off_reais = v.off_reais;
+    d.off_pct = v.off_pct;
+    d.minimo = v.minimo;
+    d.teto = v.teto;
+    d.condicoes = condicoes_da_linha(&juntas);
+    d
+}
+
+fn empurrar(v: &mut Vec<String>, c: String) {
+    if !v.contains(&c) {
+        v.push(c);
+    }
+}
+
+/// Categoria e afins da linha do código.
+fn condicoes_da_linha(linha: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for c in OFF_EM_CATEGORIA.captures_iter(linha) {
+        let cat = c[1].trim();
+        let low = cat.to_lowercase();
+        if !low.starts_with("compra") && !low.starts_with("produto") && !low.starts_with("selecionad") {
+            empurrar(&mut out, format!("em {cat}"));
+        }
+    }
+    for c in PARENTESES.captures_iter(linha) {
+        let dentro = c[1].trim();
+        if !PARENTESES_RUIDO.is_match(dentro) {
+            empurrar(&mut out, dentro.to_string());
+        }
+    }
+    out
+}
+
+/// Condições que valem para o post todo, na ordem fixa de [`CONDICOES_FIXAS`].
+fn condicoes_do_post(t: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (re, rotulo) in CONDICOES_FIXAS.iter() {
+        if re.is_match(t) {
+            empurrar(&mut out, (*rotulo).to_string());
+        }
+    }
+    if let Some(c) = CARTAO.captures(t) {
+        empurrar(&mut out, format!("pagando com cartão {}", c[1].trim()));
+    }
+    if let Some(m) = HORARIO.find(t) {
+        empurrar(&mut out, format!("libera em horário marcado ({})", m.as_str().trim()));
+    }
+    if let Some(m) = VALIDADE.find(t) {
+        empurrar(&mut out, format!("validade: {}", m.as_str().trim()));
+    }
+    if let Some(m) = USO_POR.find(t) {
+        empurrar(&mut out, m.as_str().trim().to_lowercase());
+    }
+    for c in VALIDO_EM.captures_iter(t) {
+        let onde = c[1].trim();
+        if !onde.to_lowercase().starts_with("at") {
+            empurrar(&mut out, format!("vale em {onde}"));
+        }
+    }
+    out
 }
 
 fn linhas_com_offset(s: &str) -> impl Iterator<Item = (usize, &str)> {
@@ -299,5 +559,86 @@ Monitor Gamer LG 27 polegadas 27G411B").is_empty());
         let a = extrair_cupom("Use o cupom VFMELI");
         let b = extrair_cupom("🎟️ cupom:\nVFMELI\n20% OFF");
         assert_eq!(a.chave(Some("mercadolivre")), b.chave(None));
+    }
+
+    fn resumos(t: &str) -> Vec<String> {
+        extrair_cupom(t).detalhes.iter().map(|d| format!("{}: {}", d.codigo, d.resumo())).collect()
+    }
+
+    #[test]
+    fn listao_cada_codigo_com_seu_valor() {
+        let t = "Listão Cupom Mercado Livre  #anúncio
+
+R$100 OFF em 999: MELIQJ
+R$20 OFF em 119: WJMELI
+✅ Ative aqui para ajudar o grupo:
+https://mercadolivre.com.br/sec/1Z1EU2B
+
+-Categorias:
+10% OFF, limite de R$150 (Tecnologia e Eletrodom): PROMOTECHCASA
+12% OFF (Brinquedos): MUNDOINFANTIL";
+        assert_eq!(
+            resumos(t),
+            [
+                "MELIQJ: R$ 100,00 OFF · mínimo R$ 999,00",
+                "WJMELI: R$ 20,00 OFF · mínimo R$ 119,00",
+                "PROMOTECHCASA: 10% OFF · limite R$ 150,00 · Tecnologia e Eletrodom",
+                "MUNDOINFANTIL: 12% OFF · Brinquedos",
+            ]
+        );
+        let i = extrair_cupom(t);
+        assert!(i.condicoes.contains(&"precisa resgatar/ativar o cupom antes".to_string()), "{:?}", i.condicoes);
+    }
+
+    #[test]
+    fn codigo_sozinho_pega_o_valor_das_linhas_de_cima() {
+        assert_eq!(
+            resumos("🔥 Cupom Mercado Livre: R$ 200 OFF acima de R$ 1.599\n\n☝️ Use o Cupom: TVMELI\n\n➡️ CONFIRA OS PRODUTOS PARTICIPANTES DO CUPOM:"),
+            ["TVMELI: R$ 200,00 OFF · mínimo R$ 1.599,00"]
+        );
+        assert_eq!(
+            resumos("Cupom Amazon #anuncio\n\n25% off em Eletrônicos - 25IMPERDIVEL\n✅ Lista:\n\n30% off em Casa e Entretenimento - IMPERDIVEL30"),
+            ["25IMPERDIVEL: 25% OFF · em Eletrônicos", "IMPERDIVEL30: 30% OFF · em Casa e Entretenimento"]
+        );
+        assert_eq!(resumos("Cupom Amazon\n\n30% OFF, máx de R$55 OFF: DOMINGO30OFF"), ["DOMINGO30OFF: 30% OFF · limite R$ 55,00"]);
+    }
+
+    #[test]
+    fn cupom_em_oferta_de_produto_sem_valor() {
+        let i = extrair_cupom("Purificador Água E-due Ibbl | De R$1.100,00 Por R$ 399,49\n\n☝️ Use o Cupom: CASAMELI\n🚛 Frete Grátis (Consultar CEP)\n✅ Valor apenas no pagamento à vista");
+        assert_eq!(i.detalhes.len(), 1);
+        assert!(!i.detalhes[0].tem_valor());
+        assert_eq!(i.detalhes[0].resumo(), "valor não informado");
+        assert_eq!(i.condicoes, ["só no Pix/à vista"]);
+        let i = extrair_cupom("APP: Samsung Galaxy S25 Ultra\n\n🔥 R$ 4.265 no PIX\n🏷 Cupons no APP: CUPOMAPPNATALINO ou LU350\n\n🛒Compre aqui:");
+        assert_eq!(i.codigos, ["CUPOMAPPNATALINO", "LU350"]);
+        assert_eq!(i.condicoes, ["só no app"]);
+    }
+
+    #[test]
+    fn condicoes_do_post() {
+        let c = |t: &str| extrair_cupom(t).condicoes;
+        assert_eq!(
+            c("Cupom Amazon #anuncio\n\n20% OFF em R$120, limite R$30: ELO20PRIME\n-Exclusivo prime comprando com cartão Elo\n📌 RESGATE NESSE PRODUTO:"),
+            ["só para assinantes Prime", "precisa resgatar/ativar o cupom antes", "pagando com cartão Elo"]
+        );
+        assert_eq!(
+            c("Cupom Amazon (APP) para Primeira Compra Prime #anúncio\n\n50% OFF em R$80, limite R$50: TORCIDA50"),
+            ["só no app", "só para assinantes Prime", "só na primeira compra"]
+        );
+        assert_eq!(
+            c("🔥 Cupom Mercado Livre: 10% OFF acima de R$ 129 (Limite R$ 40)\n\n☝️ Use o Cupom: OBRAPRO\n\n‼️Válido em itens de ferramentas e construção."),
+            ["vale em ferramentas e construção"]
+        );
+        assert_eq!(
+            c("🔥 Cupom Mercado Livre: 20% OFF acima de R$ 129 (Limite: R$ 50) em Lojas Oficiais\n\n☝️ Use o Cupom: VFMELI"),
+            ["só em lojas oficiais"]
+        );
+        assert_eq!(
+            c("00H EXPIRA!! Cupons Black Friday Amazon (Exclusivo Prime) #anúncio\n\n25% off em Eletrônicos - 25IMPERDIVEL"),
+            ["só para assinantes Prime", "validade: 00H EXPIRA"]
+        );
+        assert_eq!(c("Cupom Magalu: 10% OFF\nUse o cupom ABC123\nVálido até 23h59 de hoje, 1 uso por CPF"), ["validade: Válido até 23h59 de hoje", "1 uso por cpf"]);
+        assert!(c("Fone R$ 99 no Pix").is_empty(), "sem falar de cupom não lista condição");
     }
 }

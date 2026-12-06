@@ -51,6 +51,12 @@ function desenhar(c) {
       li.append(el("div", "popup-titulo", i.titulo));
       if (i.preco) li.append(el("div", "popup-preco", i.preco));
       li.append(el("div", "popup-detalhe", i.detalhe));
+      if (i.aviso) li.append(el("div", "popup-aviso", i.aviso));
+      if (i.condicoes?.length) {
+        const ul = el("ul", "popup-condicoes");
+        for (const c of i.condicoes) ul.append(el("li", null, c));
+        li.append(ul);
+      }
       if (i.link) {
         const b = el("button", "popup-abrir", "Abrir oferta");
         b.type = "button";

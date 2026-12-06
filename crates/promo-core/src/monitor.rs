@@ -1,6 +1,7 @@
 //! Monitor: o que o usuário procura e quando avisar. Nada de produto fixo no código.
 
 use crate::analise::Analise;
+use crate::cupom::{DetalheCodigo, chave_de_codigos};
 use crate::dinheiro::Centavos;
 use crate::loja::Loja;
 use crate::termos::{Casamento, CasamentoCfg, ErroTermo};
@@ -136,6 +137,8 @@ pub struct Disparo {
     pub titulo: String,
     pub motivo: String,
     pub loja: Option<Loja>,
+    /// Condições do(s) cupom(ns): valor, mínimo, limite, categoria, app, Prime, validade...
+    pub condicoes: Vec<String>,
 }
 
 impl Monitor {
@@ -195,6 +198,11 @@ impl Monitor {
             motivos.push(format!("vitrine {vitrine} com cupom {c}"));
         }
         let item = a.ids_produto.first().cloned().unwrap_or_else(|| titulo_dedup(&a.titulo));
+        let mut condicoes: Vec<String> = Vec::new();
+        if a.cupom.eh_cupom() {
+            condicoes.extend(a.cupom.detalhes.iter().flat_map(linhas_do_codigo).map(|l| format!("cupom {l}")));
+            condicoes.extend(a.cupom.condicoes.iter().cloned());
+        }
         Some(Disparo {
             monitor_id: self.cfg.id,
             chave: format!("produto:{item}"),
@@ -202,7 +210,16 @@ impl Monitor {
             titulo: a.titulo.clone(),
             motivo: motivos.join("; "),
             loja: a.loja,
+            condicoes,
         })
+    }
+
+    /// Os limites de valor do monitor (R$ ou %) aceitam este cupom? Sem limite, aceita.
+    fn valor_basta(&self, d: &DetalheCodigo) -> bool {
+        let tem_limite = self.cfg.cupom_min_reais.is_some() || self.cfg.cupom_min_pct.is_some();
+        let por_reais = matches!((self.cfg.cupom_min_reais, d.off_reais), (Some(min), Some(v)) if v >= min);
+        let por_pct = matches!((self.cfg.cupom_min_pct, d.off_pct), (Some(min), Some(v)) if v >= min);
+        !tem_limite || por_reais || por_pct
     }
 
     fn avaliar_cupom(&self, a: &Analise) -> Option<Disparo> {
@@ -210,48 +227,98 @@ impl Monitor {
         if !c.eh_cupom() {
             return None;
         }
-        // Post de produto com "cupom no anúncio" (tem preço e nenhum código) não é cupom geral.
-        if c.codigos.is_empty() && a.precos.preco.is_some() {
-            return None;
-        }
-        let tem_limite = self.cfg.cupom_min_reais.is_some() || self.cfg.cupom_min_pct.is_some();
-        let por_reais = matches!((self.cfg.cupom_min_reais, c.off_reais), (Some(min), Some(v)) if v >= min);
-        let por_pct = matches!((self.cfg.cupom_min_pct, c.off_pct), (Some(min), Some(v)) if v >= min);
+        let produto = a.eh_oferta_de_produto();
         let por_horario = self.cfg.avisar_horario_marcado && c.horario_marcado;
-        if tem_limite && !por_reais && !por_pct && !por_horario {
+        if c.codigos.is_empty() {
+            // Post de produto com "cupom no anúncio" (tem preço e nenhum código) não é cupom geral.
+            if produto {
+                return None;
+            }
+            let d = c.como_detalhe();
+            if !self.valor_basta(&d) && !por_horario {
+                return None;
+            }
+            let mut motivo = vec![d.resumo()];
+            if c.horario_marcado {
+                motivo.push("horário marcado".into());
+            }
+            return Some(Disparo {
+                monitor_id: self.cfg.id,
+                chave: c.chave(a.loja.map(Loja::slug)),
+                preco: None,
+                titulo: a.titulo.clone(),
+                motivo: motivo.join(" · "),
+                loja: a.loja,
+                condicoes: c.condicoes.clone(),
+            });
+        }
+
+        // Um a um: num "Listão" só entram os códigos que passam no limite do monitor.
+        // Sem valor no post (cupom citado numa oferta de produto, ainda não conferido), só
+        // entra se o monitor não tem limite ou se o código já apareceu em várias ofertas.
+        let aceitos: Vec<&DetalheCodigo> = c
+            .detalhes
+            .iter()
+            .filter(|d| {
+                por_horario
+                    || if d.tem_valor() {
+                        self.valor_basta(d)
+                    } else {
+                        self.valor_basta(&DetalheCodigo::default()) || d.visto_em_ofertas >= MIN_OFERTAS_SEM_VALOR
+                    }
+            })
+            .collect();
+        if aceitos.is_empty() {
             return None;
         }
-        let mut partes = Vec::new();
-        if let Some(v) = c.off_reais {
-            partes.push(format!("{v} OFF"));
+        let codigos: Vec<&str> = aceitos.iter().map(|d| d.codigo.as_str()).collect();
+        let mut motivo = Vec::new();
+        if produto {
+            motivo.push(format!("visto na oferta “{}”", a.titulo));
         }
-        if let Some(p) = c.off_pct {
-            partes.push(format!("{p}% OFF"));
-        }
-        if let Some(m) = c.minimo {
-            partes.push(format!("mínimo {m}"));
-        }
-        if let Some(t) = c.teto {
-            partes.push(format!("limite {t}"));
+        match aceitos.as_slice() {
+            [d] => motivo.push(d.resumo()),
+            v => motivo.push(format!("{} cupons", v.len())),
         }
         if c.horario_marcado {
-            partes.push("horário marcado".into());
+            motivo.push("horário marcado".into());
         }
-        if let Some(cartao) = &c.exige_cartao {
-            partes.push(format!("exige cartão {cartao}"));
-        }
-        if !c.codigos.is_empty() {
-            partes.push(format!("código {}", c.codigos.join(", ")));
-        }
+        let titulo = if produto || a.titulo.is_empty() {
+            format!("Cupom {}", codigos.join(" / "))
+        } else {
+            a.titulo.clone()
+        };
+        let mut condicoes: Vec<String> = aceitos.iter().copied().flat_map(linhas_do_codigo).collect();
+        condicoes.extend(c.condicoes.iter().cloned());
         Some(Disparo {
             monitor_id: self.cfg.id,
-            chave: c.chave(a.loja.map(Loja::slug)),
+            chave: chave_de_codigos(codigos.iter().copied()),
             preco: None,
-            titulo: a.titulo.clone(),
-            motivo: partes.join(" · "),
+            titulo,
+            motivo: motivo.join(" · "),
             loja: a.loja,
+            condicoes,
         })
     }
+}
+
+/// Código sem valor no post entra num monitor com limite se já apareceu em pelo menos
+/// tantas ofertas diferentes: cupom de loja/categoria, não de um anúncio só.
+pub const MIN_OFERTAS_SEM_VALOR: u32 = 2;
+
+/// "CODIGO: 10% OFF · mínimo R$ 199,00" e, quando cabe, de onde veio o valor.
+fn linhas_do_codigo(d: &DetalheCodigo) -> Vec<String> {
+    let mut v = vec![format!("{}: {}", d.codigo, d.resumo())];
+    if let Some(onde) = &d.conferido_em {
+        v.push(format!("{}: valor conferido no post do cupom ({onde})", d.codigo));
+    } else if !d.tem_valor() {
+        let vezes = match d.visto_em_ofertas {
+            0 | 1 => "só nesta oferta".to_string(),
+            n => format!("visto em {n} ofertas"),
+        };
+        v.push(format!("{}: ainda não conferido, {vezes}", d.codigo));
+    }
+    v
 }
 
 /// Preço efetivo aplicando o cupom do próprio post (respeita mínimo e teto).
@@ -374,5 +441,71 @@ mod testes {
 R$ 89,90
 Aplique o cupom de 30% OFF no anúncio
 Mercado Livre").is_none());
+    }
+
+    fn cupons_ml(min_reais: Option<i64>, min_pct: Option<u8>) -> Monitor {
+        Monitor::novo(MonitorCfg {
+            id: 3,
+            nome: "Cupons ML".into(),
+            tipo: TipoMonitor::Cupom,
+            lojas: vec![Loja::MercadoLivre],
+            cupom_min_reais: min_reais.map(Centavos::de_reais),
+            cupom_min_pct: min_pct,
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    const OFERTA_COM_CUPOM: &str = "Purificador De Agua Eletronico PE15P Preto - Electrolux | De R$699,90 Por R$ 462,85 (no Pix)\n\n☝️ Use o Cupom: PROMOTECHCASA\n🚛 Frete Grátis (Consultar CEP)";
+
+    fn analise_ml(t: &str) -> Analise {
+        Analise::de(t, &["https://meli.la/x".into()])
+    }
+
+    #[test]
+    fn cupom_dentro_de_oferta_de_produto() {
+        // monitor sem limite: avisa, dizendo que ainda não foi conferido
+        let d = cupons_ml(None, None).avaliar(OFERTA_COM_CUPOM, &analise_ml(OFERTA_COM_CUPOM)).unwrap();
+        assert_eq!(d.titulo, "Cupom PROMOTECHCASA");
+        assert_eq!(d.chave, "cupom:PROMOTECHCASA");
+        assert!(d.motivo.starts_with("visto na oferta “Purificador"), "{}", d.motivo);
+        assert_eq!(d.condicoes, ["PROMOTECHCASA: valor não informado", "PROMOTECHCASA: ainda não conferido, só nesta oferta"]);
+
+        // com limite: sem valor e visto numa oferta só, silêncio
+        let m = cupons_ml(Some(50), Some(10));
+        let mut a = analise_ml(OFERTA_COM_CUPOM);
+        assert!(m.avaliar(OFERTA_COM_CUPOM, &a).is_none());
+        // visto em várias ofertas: cupom de categoria, avisa mesmo sem valor
+        a.cupom.detalhes[0].visto_em_ofertas = 3;
+        let d = m.avaliar(OFERTA_COM_CUPOM, &a).unwrap();
+        assert!(d.condicoes.contains(&"PROMOTECHCASA: ainda não conferido, visto em 3 ofertas".to_string()), "{:?}", d.condicoes);
+        // conferido num post do cupom (o motor completa): vale o limite do monitor
+        a.cupom.detalhes[0].visto_em_ofertas = 1;
+        a.cupom.detalhes[0].off_pct = Some(10);
+        a.cupom.detalhes[0].teto = Some(Centavos::de_reais(150));
+        a.cupom.detalhes[0].conferido_em = Some("@focandoeletro, 04/12 18:10".into());
+        let d = m.avaliar(OFERTA_COM_CUPOM, &a).unwrap();
+        assert_eq!(
+            d.condicoes[..2],
+            ["PROMOTECHCASA: 10% OFF · limite R$ 150,00", "PROMOTECHCASA: valor conferido no post do cupom (@focandoeletro, 04/12 18:10)"]
+        );
+        a.cupom.detalhes[0].off_pct = Some(5);
+        assert!(m.avaliar(OFERTA_COM_CUPOM, &a).is_none(), "5% não passa no limite de 10%");
+    }
+
+    #[test]
+    fn listao_so_com_os_codigos_que_passam() {
+        let t = "Listão Cupom Mercado Livre  #anúncio\n\nR$100 OFF em 999: MELIQJ\nR$20 OFF em 119: WJMELI\n\n-Categorias:\n12% OFF (Brinquedos): MUNDOINFANTIL";
+        let d = cupons_ml(Some(50), Some(10)).avaliar(t, &analise_ml(t)).unwrap();
+        assert_eq!(d.chave, "cupom:MELIQJ|MUNDOINFANTIL");
+        assert_eq!(d.motivo, "2 cupons");
+        assert_eq!(d.condicoes, ["MELIQJ: R$ 100,00 OFF · mínimo R$ 999,00", "MUNDOINFANTIL: 12% OFF · Brinquedos"]);
+    }
+
+    #[test]
+    fn oferta_de_produto_lista_as_condicoes_do_cupom() {
+        let t = "Barra de Porta Domyos R$ 279,90\nUse o cupom BARRA50: R$ 50 OFF só no app";
+        let d = avaliar(&barra(), t).unwrap();
+        assert_eq!(d.condicoes, ["cupom BARRA50: R$ 50,00 OFF", "só no app"]);
     }
 }

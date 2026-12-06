@@ -25,6 +25,27 @@ pub struct ItemPopup {
     pub preco: Option<String>,
     pub detalhe: String,
     pub link: String,
+    /// Condições do cupom (as primeiras; a lista inteira fica na janela).
+    #[serde(default)]
+    pub condicoes: Vec<String>,
+    /// "Publicado há 14 h, enquanto o app estava fechado".
+    #[serde(default)]
+    pub aviso: Option<String>,
+}
+
+/// Condições mostradas no pop-up; o resto fica na janela.
+pub const MAX_CONDICOES: usize = 3;
+
+/// "35 min", "14 h", "3 dias"
+pub fn duracao(d: chrono::Duration) -> String {
+    let m = d.num_minutes().max(0);
+    if m < 60 {
+        format!("{m} min")
+    } else if m < 48 * 60 {
+        format!("{} h", m / 60)
+    } else {
+        format!("{} dias", m / 1440)
+    }
 }
 
 /// O que o pop-up mostra: até [`MAX_CARDS`] alertas e quantos ficaram de fora.
@@ -38,15 +59,21 @@ pub struct ConteudoPopup {
 #[derive(Default)]
 pub struct FilaPopup(pub Mutex<ConteudoPopup>);
 
-pub fn item_de(a: &Achado) -> ItemPopup {
+pub fn item_de(a: &Achado, agora: chrono::DateTime<chrono::Utc>) -> ItemPopup {
     let d = &a.disparo;
     let loja = d.loja.map(|l| format!(" · {}", l.nome())).unwrap_or_default();
+    let aviso = a
+        .publicado_em
+        .filter(|_| a.recuperado(agora))
+        .map(|p| format!("Publicado há {}, enquanto o app estava fechado", duracao(agora - p)));
     ItemPopup {
         id: a.alerta.as_ref().map(|al| al.id),
         titulo: d.titulo.clone(),
         preco: d.preco.map(|p| p.to_string()),
         detalhe: format!("{}{loja}", d.motivo),
         link: a.link.clone(),
+        condicoes: d.condicoes.iter().take(MAX_CONDICOES).cloned().collect(),
+        aviso,
     }
 }
 
@@ -133,7 +160,15 @@ mod testes {
     use super::*;
 
     fn item(t: &str) -> ItemPopup {
-        ItemPopup { id: None, titulo: t.into(), preco: None, detalhe: String::new(), link: String::new() }
+        ItemPopup {
+            id: None,
+            titulo: t.into(),
+            preco: None,
+            detalhe: String::new(),
+            link: String::new(),
+            condicoes: Vec::new(),
+            aviso: None,
+        }
     }
 
     #[test]

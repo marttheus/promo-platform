@@ -9,6 +9,16 @@ computador: sem conta, sem servidor, sem anúncio.
   palavras proibidas (`usad, recondicionad`), preço máximo e/ou desconto mínimo, lojas aceitas.
   O preço considera o cupom do próprio post (mínimo e teto respeitados).
 - **Monitores de cupom:** valor mínimo em R$ ou %, por loja; cupons com horário marcado.
+- **Condições dos cupons:** cada código vem com valor, mínimo, limite e categoria da própria linha
+  (num "listão" cada código tem os seus), além de só no app, Prime/Meli+, primeira compra, cartão,
+  horário, validade e produtos selecionados. A aba **Cupons** lista tudo o que foi visto.
+- **Cupom dentro de oferta de produto:** o código citado numa oferta ("Use o cupom X") é cruzado
+  com o post do próprio cupom: se já foi **conferido**, mostra valor e condições de lá; se não,
+  avisa como "não conferido". Num monitor com valor mínimo, só entra depois de aparecer em 2 ofertas
+  diferentes (aí é cupom de loja ou de categoria, não de um anúncio só).
+- **Recupera o que saiu com o app fechado:** ao voltar, lê cada canal para trás até o último post
+  já visto, por até 12 h (depois disso os cupons já expiraram). Esses alertas vêm marcados com a
+  hora em que saíram.
 - **Sem repetição:** o mesmo cupom não alerta de novo por 7 dias; o mesmo produto só alerta de
   novo se o preço cair. O mesmo cupom em vários canais vira um alerta só.
 - **Busca nas lojas (opcional, ligada por padrão):** a cada 30 min, procura o produto de cada monitor

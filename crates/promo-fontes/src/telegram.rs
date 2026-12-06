@@ -55,6 +55,11 @@ impl Canal {
     pub fn url_previa(&self) -> String {
         format!("https://t.me/s/{}", self.0)
     }
+
+    /// Página anterior da prévia: os posts antes do número `antes`.
+    pub fn url_previa_antes(&self, antes: i64) -> String {
+        format!("https://t.me/s/{}?before={antes}", self.0)
+    }
 }
 
 impl fmt::Display for Canal {
@@ -176,6 +181,72 @@ fn texto_do_post(el: ElementRef) -> String {
     out.trim().to_string()
 }
 
+/// Até onde voltar na prévia de um canal.
+#[derive(Debug, Clone, Copy)]
+pub struct Recuperacao {
+    /// Último post já lido: para quando a página chega nele.
+    pub cursor: Option<i64>,
+    /// Post mais antigo que isto não interessa: para aí.
+    pub limite: DateTime<Utc>,
+    pub max_paginas: usize,
+    pub pausa: std::time::Duration,
+}
+
+/// O que a leitura de um canal trouxe.
+#[derive(Debug, Clone, Default)]
+pub struct Leitura {
+    pub posts: Vec<PostTelegram>,
+    pub paginas: usize,
+    /// Parou antes de chegar no cursor (limite de páginas, de tempo ou erro numa página
+    /// antiga): posts entre o cursor e o mais antigo lido ficaram de fora.
+    pub lacuna: bool,
+    /// Erro numa página antiga (as novas foram lidas).
+    pub erro_parcial: Option<String>,
+}
+
+/// Precisa de mais uma página? Devolve o número para `?before=`.
+/// Só com cursor (primeira leitura olha só a página atual) e enquanto o post mais antigo
+/// lido for posterior ao cursor e estiver dentro do limite de tempo.
+pub fn proxima_pagina(posts: &[PostTelegram], cursor: Option<i64>, limite: DateTime<Utc>) -> Option<i64> {
+    let c = cursor?;
+    let mais_antigo = posts.iter().min_by_key(|p| p.num)?;
+    let falta = mais_antigo.num > c + 1;
+    let dentro = mais_antigo.data.is_none_or(|d| d >= limite);
+    (falta && dentro).then_some(mais_antigo.num)
+}
+
+/// Lê a página atual e, se o app ficou fora do ar, volta página a página até o cursor
+/// (ou até o limite de tempo/páginas). Posts em ordem crescente, sem repetição.
+pub fn ler_canal_recuperando(cliente: &Cliente, canal: &Canal, r: Recuperacao) -> Result<Leitura, ErroTelegram> {
+    let mut leitura = Leitura { posts: ler_canal(cliente, canal)?, paginas: 1, ..Default::default() };
+    while let Some(antes) = proxima_pagina(&leitura.posts, r.cursor, r.limite) {
+        if leitura.paginas >= r.max_paginas {
+            leitura.lacuna = true;
+            break;
+        }
+        std::thread::sleep(r.pausa);
+        let pagina = match cliente.get_texto(&canal.url_previa_antes(antes)) {
+            Ok(html) => ler_previa(&html),
+            Err(e) => {
+                leitura.lacuna = true;
+                leitura.erro_parcial = Some(e.to_string());
+                break;
+            }
+        };
+        leitura.paginas += 1;
+        let antes_len = leitura.posts.len();
+        for p in pagina.into_iter().filter(|p| p.num < antes) {
+            leitura.posts.push(p);
+        }
+        if leitura.posts.len() == antes_len {
+            break; // página vazia: começo do canal (ou só mídia sem texto)
+        }
+    }
+    leitura.posts.sort_by_key(|p| p.num);
+    leitura.posts.dedup_by_key(|p| p.num);
+    Ok(leitura)
+}
+
 /// Baixa e lê a prévia de um canal.
 pub fn ler_canal(cliente: &Cliente, canal: &Canal) -> Result<Vec<PostTelegram>, ErroTelegram> {
     let html = cliente.get_texto(&canal.url_previa())?;
@@ -206,6 +277,35 @@ mod testes {
         assert!(!link_de_oferta("https://t.me/focandoeletro/1"));
         assert!(!link_de_oferta("https://chat.whatsapp.com/abc"));
         assert!(!link_de_oferta("tg://resolve"));
+    }
+
+    fn post(num: i64, horas_atras: i64) -> PostTelegram {
+        let agora = DateTime::parse_from_rfc3339("2026-12-06T12:00:00Z").unwrap().with_timezone(&Utc);
+        PostTelegram {
+            canal_pagina: "c".into(),
+            num,
+            url: String::new(),
+            data: Some(agora - chrono::Duration::hours(horas_atras)),
+            texto: "x".into(),
+            links: vec![],
+        }
+    }
+
+    #[test]
+    fn quando_voltar_mais_uma_pagina() {
+        let limite = DateTime::parse_from_rfc3339("2026-12-03T12:00:00Z").unwrap().with_timezone(&Utc); // 72h antes da página
+        let pagina = vec![post(120, 30), post(121, 20), post(140, 1)];
+        // sem cursor (primeira leitura): só a página atual
+        assert_eq!(proxima_pagina(&pagina, None, limite), None);
+        // cursor alcançado: para
+        assert_eq!(proxima_pagina(&pagina, Some(119), limite), None);
+        assert_eq!(proxima_pagina(&pagina, Some(125), limite), None);
+        // falta do 101 ao 119: pede antes do 120
+        assert_eq!(proxima_pagina(&pagina, Some(100), limite), Some(120));
+        // falta, mas o mais antigo lido já passou do limite de tempo
+        let velha = vec![post(120, 80), post(140, 1)];
+        assert_eq!(proxima_pagina(&velha, Some(100), limite), None);
+        assert_eq!(proxima_pagina(&[], Some(100), limite), None);
     }
 
     #[test]

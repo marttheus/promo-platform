@@ -12,6 +12,13 @@ const CORRECOES: &[(&str, &[&str])] = &[
     ("https://t.me/pechinchou/241455", &[]),
 ];
 
+/// post_url -> off_reais correto quando o Python errou.
+const CORRECOES_OFF: &[(&str, f64)] = &[
+    // "40% OFF ..., Limite de R$ 100 OFF": os R$ 100 são o teto do percentual, não desconto em reais
+    ("https://t.me/ofertasthautec/110043", 0.0),
+    ("https://t.me/ofertasthautec/110069", 0.0),
+];
+
 #[test]
 fn cupons_batem_com_o_python_exceto_bugs_conhecidos() {
     let mut divergencias = Vec::new();
@@ -30,7 +37,10 @@ fn cupons_batem_com_o_python_exceto_bugs_conhecidos() {
         if a.cupom.codigos != esperado {
             divergencias.push(format!("{url}: nós {:?} x esperado {esperado:?}", a.cupom.codigos));
         }
-        let off_py = v["off_reais"].as_f64().unwrap();
+        let off_py = match CORRECOES_OFF.iter().find(|(u, _)| *u == url) {
+            Some((_, v)) => *v,
+            None => v["off_reais"].as_f64().unwrap(),
+        };
         let off_rs = a.cupom.off_reais.map(|c| c.reais_f64()).unwrap_or(0.0);
         if (off_py - off_rs).abs() > 0.001 {
             divergencias.push(format!("{url}: off_reais nós {off_rs} x python {off_py}"));

@@ -127,6 +127,14 @@ main { padding: 18px 20px 40px; max-width: 980px; }
 .alerta .acoes { grid-column: 1 / -1; margin-top: 6px; }
 .alerta details { grid-column: 1 / -1; }
 .alerta details pre { white-space: pre-wrap; font: inherit; color: var(--suave); margin: 6px 0 0; }
+.condicoes { margin: 6px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--texto); }
+.condicoes li { margin: 1px 0; }
+.condicoes li::marker { color: var(--marca); }
+.atrasado { font-size: 12.5px; color: var(--marca-forte); margin-top: 2px; }
+.alerta.cupom .codigo { font-family: ui-monospace, Consolas, monospace; letter-spacing: .03em; }
+.alerta.cupom > .meta { text-align: right; white-space: nowrap; }
+.alerta.cupom details { margin-top: 4px; }
+.alerta.cupom details a { color: var(--marca-forte); }
 summary { cursor: pointer; color: var(--suave); font-size: 12.5px; }
 
 .item { display: flex; gap: 12px; align-items: center; }

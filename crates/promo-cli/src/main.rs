@@ -1,7 +1,7 @@
 //! `promo`: linha de comando para testar e operar sem abrir o app.
 
 use anyhow::{Context, Result, bail};
-use chrono::{Duration, Local, Utc};
+use chrono::{DateTime, Duration, Local, Utc};
 use clap::{Parser, Subcommand, ValueEnum};
 use promo_core::{Centavos, Loja, MonitorCfg, TipoMonitor, termos::CasamentoCfg};
 use promo_fontes::{Canal, Cliente};
@@ -44,6 +44,14 @@ enum Cmd {
     /// Últimos alertas
     Alertas {
         #[arg(long, default_value_t = 20)]
+        limite: usize,
+    },
+    /// Cupons vistos nos canais: valor, condições, se já foi conferido e em quais ofertas apareceu
+    Cupons {
+        /// Só os vistos nos últimos N dias
+        #[arg(long, default_value_t = 7)]
+        dias: i64,
+        #[arg(long, default_value_t = 50)]
         limite: usize,
     },
 }
@@ -169,15 +177,34 @@ fn reais(s: &Option<String>, campo: &str) -> Result<Option<Centavos>> {
         .transpose()
 }
 
-fn imprimir_relatorio(rel: &Relatorio, dry_run: bool, verbose: bool) {
+/// "há 14 h" / "há 35 min" / "há 3 dias"
+fn ha(quando: DateTime<Utc>, agora: DateTime<Utc>) -> String {
+    let m = (agora - quando).num_minutes().max(0);
+    if m < 60 {
+        format!("há {m} min")
+    } else if m < 48 * 60 {
+        format!("há {} h", m / 60)
+    } else {
+        format!("há {} dias", m / 1440)
+    }
+}
+
+fn imprimir_relatorio(rel: &Relatorio, dry_run: bool, verbose: bool, agora: DateTime<Utc>) {
     println!("{}{}", if dry_run { "[dry-run] " } else { "" }, rel.resumo());
     for a in &rel.achados {
         let marca = if a.repetido { "  (repetido)" } else { "  NOVO" };
         let preco = a.disparo.preco.map(|p| format!(" {p}")).unwrap_or_default();
+        let atraso = match a.publicado_em {
+            Some(p) if a.recuperado(agora) => format!(" [enquanto offline: publicado {}]", ha(p, agora)),
+            _ => String::new(),
+        };
         println!(
-            "{marca} [monitor #{}] {}{preco} — {}\n        {} | {}",
+            "{marca} [monitor #{}] {}{preco} — {}{atraso}\n        {} | {}",
             a.disparo.monitor_id, a.disparo.titulo, a.disparo.motivo, a.link, a.origem
         );
+        for c in &a.disparo.condicoes {
+            println!("        · {c}");
+        }
         if verbose {
             println!("        {}", a.texto.replace('\n', " / ").chars().take(300).collect::<String>());
         }
@@ -215,12 +242,12 @@ fn main() -> Result<()> {
             }
             let op = Opcoes { dry_run, fresh, janela: Duration::minutes(janela_min) };
             let rel = varrer_telegram(&store, &Cliente::default(), agora, op)?;
-            imprimir_relatorio(&rel, dry_run, verbose);
+            imprimir_relatorio(&rel, dry_run, verbose, agora);
         }
         Cmd::Scan { fonte: FonteScan::Busca { dry_run } } => {
             let op = Opcoes { dry_run, ..Default::default() };
             let rel = varrer_buscas(&store, &Cliente::identificado(), agora, op)?;
-            imprimir_relatorio(&rel, dry_run, false);
+            imprimir_relatorio(&rel, dry_run, false, agora);
         }
         Cmd::Canal { acao } => match acao {
             AcaoCanal::Add { canais } => {
@@ -392,6 +419,37 @@ fn main() -> Result<()> {
                     a.motivo,
                     a.link
                 );
+                if let Some(p) = a.publicado_em.filter(|p| a.criado_em - *p > promo_motor::ATRASO_RECUPERADO) {
+                    println!("    enquanto offline: publicado {}, lido depois", ha(p, a.criado_em));
+                }
+                for c in &a.condicoes {
+                    println!("    · {c}");
+                }
+            }
+        }
+        Cmd::Cupons { dias, limite } => {
+            let cupons = store.cupons_recentes(agora - Duration::days(dias), limite)?;
+            if cupons.is_empty() {
+                println!("nenhum cupom visto nos últimos {dias} dias");
+            }
+            for c in cupons {
+                let loja = c.loja.as_deref().and_then(Loja::de_slug).map(|l| format!(" ({})", l.nome())).unwrap_or_default();
+                println!("{}{loja} — {}", c.codigo, c.detalhe.resumo());
+                match (&c.conferido_em, &c.conferido_origem) {
+                    (Some(em), origem) => println!(
+                        "    conferido: post do cupom em {} ({})",
+                        origem.as_deref().unwrap_or("?"),
+                        em.with_timezone(&Local).format("%d/%m %H:%M")
+                    ),
+                    (None, _) => println!("    não conferido: nenhum post do próprio cupom com valor"),
+                }
+                if !c.ofertas.is_empty() {
+                    println!("    citado em {} oferta(s):", c.ofertas.len());
+                    for o in c.ofertas.iter().take(5) {
+                        println!("      - {} {}", o.titulo, o.link);
+                    }
+                }
+                println!("    visto pela última vez {}", ha(c.ultimo_visto, agora));
             }
         }
     }

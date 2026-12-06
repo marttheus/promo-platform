@@ -185,7 +185,7 @@ fn rodada(app: &AppHandle, st: &Mutex<Status>, store: &Store, clientes: &Cliente
 
     let novos: Vec<&Achado> = rels.iter().flat_map(|r| r.alertas_novos()).collect();
     if !novos.is_empty() {
-        popup::mostrar(app, novos.iter().map(|a| popup::item_de(a)).collect());
+        popup::mostrar(app, novos.iter().map(|a| popup::item_de(a, agora)).collect());
         if let Some(s) = som(store) {
             popup::tocar(&s);
         }

@@ -5,11 +5,21 @@ use chrono::{DateTime, Duration, Utc};
 use promo_core::{Analise, Disparo, Monitor};
 use promo_core::preco::PrecoTexto;
 use promo_core::{Loja, texto::titulo_dedup};
-use promo_fontes::{Canal, Cliente, OfertaPelando, PostTelegram, ler_canal, pelando, telegram::ErroTelegram};
+use promo_fontes::{Canal, Cliente, Leitura, OfertaPelando, PostTelegram, Recuperacao, ler_canal_recuperando, pelando, telegram::ErroTelegram};
 use promo_store::{Alerta, Contexto, ErroStore, Store};
 
 /// Na primeira leitura de um canal (sem cursor) só entra o que saiu nesta janela.
 pub const JANELA_PRIMEIRA_LEITURA: Duration = Duration::minutes(30);
+/// App fechado ou PC desligado: ao voltar, cada canal é lido para trás até o último post já
+/// visto, mas no máximo até esta idade: depois de 12h os cupons dos canais já expiraram.
+pub const JANELA_RECUPERACAO: Duration = Duration::hours(12);
+/// Teto de páginas por canal na recuperação (~20 posts por página): ~300 posts, folga
+/// para 12h até nos canais mais movimentados.
+pub const MAX_PAGINAS_RECUPERACAO: usize = 15;
+/// Pausa entre uma página e outra do mesmo canal.
+pub const PAUSA_ENTRE_PAGINAS: std::time::Duration = std::time::Duration::from_millis(800);
+/// Post publicado há mais que isto quando foi lido conta como recuperado (não é da rodada normal).
+pub const ATRASO_RECUPERADO: Duration = Duration::minutes(20);
 /// Fonte que respondeu 403/429/503 descansa este tempo.
 pub const DESCANSO_BLOQUEIO: Duration = Duration::minutes(15);
 
@@ -46,6 +56,15 @@ pub struct Achado {
     /// `None` em dry-run ou quando repetido; `Some` quando virou alerta gravado.
     pub alerta: Option<Alerta>,
     pub repetido: bool,
+    /// Quando a fonte publicou (se diz).
+    pub publicado_em: Option<DateTime<Utc>>,
+}
+
+impl Achado {
+    /// Publicado bem antes da leitura: veio da recuperação do período offline.
+    pub fn recuperado(&self, agora: DateTime<Utc>) -> bool {
+        self.publicado_em.is_some_and(|p| agora - p > ATRASO_RECUPERADO)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -54,6 +73,12 @@ pub struct Relatorio {
     pub falhas: Vec<(String, String)>,
     pub pulados: Vec<String>,
     pub posts_novos: usize,
+    /// Posts novos que já tinham mais de [`ATRASO_RECUPERADO`]: saíram com o app fora do ar.
+    pub posts_recuperados: usize,
+    /// Páginas antigas lidas para recuperar o período offline.
+    pub paginas_extras: usize,
+    /// Canais em que a recuperação parou antes do último post visto (posts perdidos).
+    pub lacunas: Vec<String>,
     pub achados: Vec<Achado>,
     /// Em dry-run nada é gravado; isto evita listar o mesmo item duas vezes na mesma rodada.
     vistos_na_rodada: std::collections::HashSet<(i64, String)>,
@@ -65,7 +90,7 @@ impl Relatorio {
     }
 
     pub fn resumo(&self) -> String {
-        format!(
+        let mut r = format!(
             "canais ok {}/{} | falhas {:?} | descansando {:?} | posts novos {} | achados {} (novos {})",
             self.canais_ok.len(),
             self.canais_ok.len() + self.falhas.len() + self.pulados.len(),
@@ -74,7 +99,17 @@ impl Relatorio {
             self.posts_novos,
             self.achados.len(),
             self.alertas_novos().count()
-        )
+        );
+        if self.posts_recuperados > 0 {
+            r.push_str(&format!(
+                " | recuperados do período offline {} ({} páginas antigas)",
+                self.posts_recuperados, self.paginas_extras
+            ));
+        }
+        if !self.lacunas.is_empty() {
+            r.push_str(&format!(" | recuperação incompleta em {:?}", self.lacunas));
+        }
+        r
     }
 }
 
@@ -94,14 +129,20 @@ pub fn varrer_telegram(store: &Store, cliente: &Cliente, agora: DateTime<Utc>, o
         }
     }
 
-    type Leitura = (Canal, Option<i64>, Result<Vec<PostTelegram>, ErroTelegram>);
-    let lidos: Vec<Leitura> = std::thread::scope(|s| {
+    type Lido = (Canal, Option<i64>, Result<Leitura, ErroTelegram>);
+    let lidos: Vec<Lido> = std::thread::scope(|s| {
         let tarefas: Vec<_> = alvos
             .into_iter()
             .map(|(canal, cursor)| {
                 s.spawn(move || {
-                    let r = ler_canal(cliente, &canal);
-                    (canal, cursor, r)
+                    let r = Recuperacao {
+                        cursor: if op.fresh { None } else { cursor },
+                        limite: agora - JANELA_RECUPERACAO,
+                        max_paginas: MAX_PAGINAS_RECUPERACAO,
+                        pausa: PAUSA_ENTRE_PAGINAS,
+                    };
+                    let l = ler_canal_recuperando(cliente, &canal, r);
+                    (canal, cursor, l)
                 })
             })
             .collect();
@@ -110,8 +151,13 @@ pub fn varrer_telegram(store: &Store, cliente: &Cliente, agora: DateTime<Utc>, o
 
     for (canal, cursor, resultado) in lidos {
         match resultado {
-            Ok(posts) => {
-                processar_posts(store, &canal, cursor, &posts, &monitores, agora, op, &mut rel)?;
+            Ok(leitura) => {
+                rel.paginas_extras += leitura.paginas.saturating_sub(1);
+                if leitura.lacuna {
+                    let porque = leitura.erro_parcial.as_deref().unwrap_or("limite de páginas");
+                    rel.lacunas.push(format!("{canal} ({porque})"));
+                }
+                processar_posts(store, &canal, cursor, &leitura.posts, &monitores, agora, op, &mut rel)?;
                 rel.canais_ok.push(canal.nome().to_string());
             }
             Err(e) => {
@@ -140,32 +186,100 @@ pub fn processar_posts(
 ) -> Result<(), ErroStore> {
     let cursor = if op.fresh { None } else { cursor };
     let novos = posts.iter().filter(|p| match cursor {
-        Some(c) => p.num > c,
+        // Com cursor: tudo depois dele, até a idade máxima da recuperação.
+        Some(c) => p.num > c && p.data.is_none_or(|d| d >= agora - JANELA_RECUPERACAO),
         None => p.data.is_some_and(|d| d >= agora - op.janela),
     });
     for p in novos {
         rel.posts_novos += 1;
-        let analise = Analise::de(&p.texto, &p.links);
+        if p.data.is_some_and(|d| agora - d > ATRASO_RECUPERADO) {
+            rel.posts_recuperados += 1;
+        }
+        let link = p.links.first().cloned().unwrap_or_else(|| p.url.clone());
+        let mut analise = Analise::de(&p.texto, &p.links);
+        conferir_cupons(store, &mut analise, &canal.to_string(), &link, p.data.unwrap_or(agora), op)?;
         for m in monitores {
             let Some(d) = m.avaliar(&p.texto, &analise) else { continue };
-            let link = p.links.first().cloned().unwrap_or_else(|| p.url.clone());
             let origem = format!("{canal} {}", p.url);
             let (alerta, repetido) = if op.dry_run {
                 let ja_nesta = !rel.vistos_na_rodada.insert((d.monitor_id, d.chave.clone()));
                 (None, ja_nesta || store.ja_alertado(&d, agora)?)
             } else {
-                let ctx = Contexto { link: &link, origem: &origem, texto: &p.texto, agora };
+                let ctx = Contexto { link: &link, origem: &origem, texto: &p.texto, agora, publicado_em: p.data };
                 let a = store.registrar_se_novo(&d, &ctx)?;
                 let repetido = a.is_none();
                 (a, repetido)
             };
-            rel.achados.push(Achado { disparo: d, link, origem, texto: p.texto.clone(), alerta, repetido });
+            rel.achados.push(Achado {
+                disparo: d,
+                link: link.clone(),
+                origem,
+                texto: p.texto.clone(),
+                alerta,
+                repetido,
+                publicado_em: p.data,
+            });
         }
     }
     if !op.dry_run
         && let Some(ultimo) = posts.iter().map(|p| p.num).max()
     {
         store.registrar_leitura(canal.nome(), ultimo, agora)?;
+    }
+    Ok(())
+}
+
+/// Cruza os códigos do post com os cupons já vistos e anota este post:
+/// - post do próprio cupom com valor: guarda valor e condições (fica "conferido");
+/// - oferta de produto citando o código: conta a oferta e, se o post não diz o valor,
+///   completa com o que foi conferido antes (e diz onde).
+///
+/// Em dry-run só lê.
+pub fn conferir_cupons(
+    store: &Store,
+    a: &mut Analise,
+    origem: &str,
+    link: &str,
+    quando: DateTime<Utc>,
+    op: Opcoes,
+) -> Result<(), ErroStore> {
+    if a.cupom.detalhes.is_empty() {
+        return Ok(());
+    }
+    let produto = a.eh_oferta_de_produto();
+    let loja = a.loja.map(Loja::slug);
+    let oferta = a.ids_produto.first().cloned().unwrap_or_else(|| titulo_dedup(&a.titulo));
+    let condicoes_post = a.cupom.condicoes.clone();
+    for d in &mut a.cupom.detalhes {
+        if !op.dry_run {
+            if produto {
+                store.registrar_cupom_em_oferta(&d.codigo, loja, &oferta, &a.titulo, link, quando)?;
+            } else if d.tem_valor() {
+                let mut com_condicoes = d.clone();
+                for c in &condicoes_post {
+                    if !com_condicoes.condicoes.contains(c) {
+                        com_condicoes.condicoes.push(c.clone());
+                    }
+                }
+                store.registrar_cupom_conferido(&com_condicoes, loja, origem, quando)?;
+            } else {
+                store.registrar_cupom_visto(&d.codigo, loja, quando)?;
+            }
+        }
+        let Some(conhecido) = store.cupom(&d.codigo)? else {
+            d.visto_em_ofertas = u32::from(produto);
+            continue;
+        };
+        let ja_contada = conhecido.ofertas.len() as u32;
+        d.visto_em_ofertas = if op.dry_run && produto { ja_contada + 1 } else { ja_contada };
+        if !d.tem_valor()
+            && conhecido.detalhe.tem_valor()
+            && let Some(em) = conhecido.conferido_em
+        {
+            d.completar(&conhecido.detalhe);
+            let onde = conhecido.conferido_origem.as_deref().unwrap_or("outro post");
+            d.conferido_em = Some(format!("{onde}, {}", em.with_timezone(&chrono::Local).format("%d/%m %H:%M")));
+        }
     }
     Ok(())
 }
@@ -208,12 +322,13 @@ pub fn processar_ofertas(
             (None, ja_nesta || store.ja_alertado(&d, agora)?)
         } else {
             let texto = format!("{}\n{} · {}", o.titulo, o.selo, o.loja.as_deref().unwrap_or("loja não informada"));
-            let ctx = Contexto { link: &o.url, origem: &origem, texto: &texto, agora };
+            let ctx = Contexto { link: &o.url, origem: &origem, texto: &texto, agora, publicado_em: None };
             let a = store.registrar_se_novo(&d, &ctx)?;
             let repetido = a.is_none();
             (a, repetido)
         };
-        rel.achados.push(Achado { disparo: d, link: o.url.clone(), origem, texto: o.titulo.clone(), alerta, repetido });
+        // Sem `publicado_em`: oferta achada por busca não é "do período offline", mesmo antiga.
+        rel.achados.push(Achado { disparo: d, link: o.url.clone(), origem, texto: o.titulo.clone(), alerta, repetido, publicado_em: None });
     }
     Ok(())
 }
@@ -376,6 +491,79 @@ mod testes {
         }
         assert_eq!(rel.achados.len(), 2);
         assert_eq!(rel.alertas_novos().count(), 1);
+    }
+
+    #[test]
+    fn volta_do_periodo_offline_ate_12h() {
+        let (s, m) = store_com_monitores();
+        let canal = Canal::parse("canal").unwrap();
+        s.registrar_leitura("canal", 10, agora() - Duration::days(1)).unwrap();
+        let posts = vec![
+            post(11, 13 * 60, "Cupom Mercado Livre: R$ 300 OFF\nUse o Cupom:\nVELHO300"), // 13h: passou da janela
+            post(12, 10 * 60, "Cupom Mercado Livre: R$ 250 OFF acima de R$ 1.399\nUse o Cupom:\nNKLCAN79"), // 10h
+            post(13, 2, "Barra de Porta Domyos De R$ 299 por R$ 229,90"),
+        ];
+        let mut rel = Relatorio::default();
+        processar_posts(&s, &canal, Some(10), &posts, &m, agora(), Opcoes::default(), &mut rel).unwrap();
+        assert_eq!(rel.posts_novos, 2);
+        assert_eq!(rel.posts_recuperados, 1);
+        assert!(rel.resumo().contains("recuperados do período offline 1"), "{}", rel.resumo());
+        let novos: Vec<_> = rel.alertas_novos().collect();
+        assert_eq!(novos.len(), 2);
+        assert!(novos[0].recuperado(agora()));
+        assert!(!novos[1].recuperado(agora()));
+        let gravado = &s.alertas_recentes(10).unwrap()[1];
+        assert_eq!(gravado.publicado_em, Some(agora() - Duration::hours(10)));
+        assert_eq!(gravado.criado_em, agora());
+    }
+
+    #[test]
+    fn cupom_em_oferta_de_produto_e_conferido_com_o_post_do_cupom() {
+        let (s, m) = store_com_monitores();
+        let canal = Canal::parse("canal").unwrap();
+        let posts = vec![
+            post(1, 20, "🔥 Cupom Mercado Livre: 20% OFF acima de R$ 129 (Limite: R$ 50) em Lojas Oficiais\n\n☝️ Use o Cupom: VFMELI"),
+            post(2, 10, "Power Bank Samsung 20.000mAh\n🔥 R$ 183 no PIX\n🏷 Cupom: VFMELI"),
+            post(3, 9, "Purificador Ibbl\n🔥 R$ 618 no PIX\n🏷 Cupom: PROMOTECHCASA"),
+            post(4, 8, "Microondas Electrolux 36L\n🔥 R$ 656 no PIX\n🏷 Cupom: PROMOTECHCASA"),
+        ];
+        let mut rel = Relatorio::default();
+        processar_posts(&s, &canal, None, &posts, &m, agora(), Opcoes::default(), &mut rel).unwrap();
+
+        // VFMELI: conferido no post 1 (20%, passa no mínimo de 15% do monitor); a oferta do
+        // post 2 é o mesmo cupom e não alerta de novo
+        let vf = s.cupom("VFMELI").unwrap().unwrap();
+        assert_eq!(vf.detalhe.off_pct, Some(20));
+        assert_eq!(vf.detalhe.teto, Some(Centavos::de_reais(50)));
+        assert!(vf.detalhe.condicoes.contains(&"só em lojas oficiais".to_string()), "{:?}", vf.detalhe.condicoes);
+        assert_eq!(vf.conferido_origem.as_deref(), Some("@canal"));
+        assert_eq!(vf.ofertas.len(), 1);
+        let cupons: Vec<_> = rel.achados.iter().filter(|a| a.disparo.chave == "cupom:VFMELI").collect();
+        assert_eq!(cupons.len(), 2);
+        assert!(!cupons[0].repetido && cupons[1].repetido);
+        assert!(
+            cupons[1].disparo.condicoes.iter().any(|c| c.starts_with("VFMELI: valor conferido no post do cupom (@canal, ")),
+            "{:?}",
+            cupons[1].disparo.condicoes
+        );
+
+        // PROMOTECHCASA: sem valor em lugar nenhum; na 1ª oferta o monitor (com limite) fica
+        // quieto, na 2ª oferta diferente já é cupom de categoria e avisa
+        let ptc: Vec<_> = rel.alertas_novos().filter(|a| a.disparo.chave == "cupom:PROMOTECHCASA").collect();
+        assert_eq!(ptc.len(), 1);
+        assert!(ptc[0].disparo.motivo.contains("Microondas"), "{}", ptc[0].disparo.motivo);
+        assert!(ptc[0].disparo.condicoes.contains(&"PROMOTECHCASA: ainda não conferido, visto em 2 ofertas".to_string()));
+        assert_eq!(s.cupom("PROMOTECHCASA").unwrap().unwrap().ofertas.len(), 2);
+    }
+
+    #[test]
+    fn dry_run_confere_cupom_sem_gravar() {
+        let (s, m) = store_com_monitores();
+        let canal = Canal::parse("canal").unwrap();
+        let mut rel = Relatorio::default();
+        let op = Opcoes { dry_run: true, ..Default::default() };
+        processar_posts(&s, &canal, None, &[post(1, 5, "Purificador Ibbl\n🔥 R$ 618 no PIX\n🏷 Cupom: PROMOTECHCASA")], &m, agora(), op, &mut rel).unwrap();
+        assert!(s.cupom("PROMOTECHCASA").unwrap().is_none());
     }
 
     fn oferta(id: &str, titulo: &str, preco: i64, loja: &str, idade: i64, ativa: bool) -> OfertaPelando {

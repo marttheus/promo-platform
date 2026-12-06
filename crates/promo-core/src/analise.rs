@@ -18,13 +18,22 @@ impl Analise {
         let loja = links.iter().find_map(|l| Loja::de_url(l)).or_else(|| Loja::de_texto(texto));
         let mut ids: Vec<String> = links.iter().filter_map(|l| id_produto(l)).collect();
         ids.dedup();
-        Analise {
-            titulo: titulo(texto),
-            precos: extrair_precos(texto),
-            cupom: extrair_cupom(texto),
-            loja,
-            ids_produto: ids,
+        let precos = extrair_precos(texto);
+        let mut cupom = extrair_cupom(texto);
+        // Post só do cupom, com um código: o valor do post inteiro é o dele. Em oferta de
+        // produto não, porque "35% OFF" ali costuma ser o desconto do produto.
+        let do_post = cupom.como_detalhe();
+        if precos.preco.is_none()
+            && let [d] = cupom.detalhes.as_mut_slice()
+        {
+            d.completar(&do_post);
         }
+        Analise { titulo: titulo(texto), precos, cupom, loja, ids_produto: ids }
+    }
+
+    /// Post de um produto com preço (o cupom, se houver, vem junto da oferta).
+    pub fn eh_oferta_de_produto(&self) -> bool {
+        self.precos.preco.is_some()
     }
 }
 

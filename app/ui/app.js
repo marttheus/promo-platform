@@ -136,12 +136,35 @@ async function abrirAlerta(a, url) {
   if (!a.visto) await chamar("marcar_visto", { id: a.id });
 }
 
+// "há 14 h" entre duas datas
+function intervalo(de, ate) {
+  const m = Math.max(0, Math.round((new Date(ate) - new Date(de)) / 60000));
+  return m < 60 ? `${m} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} dias`;
+}
+
+function listaCondicoes(condicoes) {
+  if (!condicoes?.length) return null;
+  return el("ul", { class: "condicoes" }, condicoes.map((c) => el("li", { text: c })));
+}
+
 function itemAlerta(a) {
   const post = linkDoPost(a.origem);
   return el(
     "li",
     { class: `alerta${a.visto ? "" : " novo"}` },
-    el("div", {}, el("div", { class: "titulo", text: a.titulo }), el("div", { class: "meta", text: a.motivo })),
+    el(
+      "div",
+      {},
+      el("div", { class: "titulo", text: a.titulo }),
+      el("div", { class: "meta", text: a.motivo }),
+      a.recuperado
+        ? el("div", {
+            class: "atrasado",
+            text: `Publicado ${hora(a.publicado_em)}, ${intervalo(a.publicado_em, a.criado_em)} antes de ser lido: saiu enquanto o app estava fechado`,
+          })
+        : null,
+      listaCondicoes(a.condicoes)
+    ),
     el("div", { class: "preco", text: reais(a.preco) }),
     el(
       "div",
@@ -619,10 +642,61 @@ $("#ia-ativa").addEventListener("change", async (ev) => {
   desenharIa();
 });
 
+// ---------- cupons ----------
+
+function itemCupom(c) {
+  const conferido = c.conferido_em
+    ? el("span", { class: "chip", text: `conferido · ${c.conferido_origem || "post do cupom"} ${hora(c.conferido_em)}` })
+    : el("span", { class: "chip ruim", text: "não conferido" });
+  const ofertas = c.ofertas.length
+    ? el(
+        "details",
+        {},
+        el("summary", { text: `Citado em ${c.ofertas.length} oferta(s)` }),
+        el(
+          "ul",
+          { class: "condicoes" },
+          c.ofertas.map((o) =>
+            el("li", {}, el("a", { href: "#", text: o.titulo, onclick: (ev) => (ev.preventDefault(), chamar("abrir_link", { url: o.link })) }), ` · ${hora(o.visto_em)}`)
+          )
+        )
+      )
+    : null;
+  return el(
+    "li",
+    { class: "alerta cupom" },
+    el(
+      "div",
+      {},
+      el("div", { class: "titulo codigo", text: c.codigo }),
+      el("div", { class: "meta", text: c.resumo }),
+      listaCondicoes(c.condicoes)
+    ),
+    el("div", { class: "meta", text: `visto ${relativo(c.ultimo_visto)}` }),
+    el(
+      "div",
+      { class: "acoes" },
+      c.loja ? el("span", { class: "chip", text: c.loja }) : null,
+      conferido,
+      el("span", { class: "espaco" }),
+      el("button", { type: "button", class: "sec", text: "Copiar código", onclick: () => navigator.clipboard.writeText(c.codigo).then(() => aviso(`${c.codigo} copiado`)) })
+    ),
+    ofertas
+  );
+}
+
+async function carregarCupons() {
+  const lista = await chamar("cupons", { dias: Number($("#cupons-dias").value) });
+  $("#lista-cupons").replaceChildren(...lista.map(itemCupom));
+  $("#vazio-cupons").hidden = lista.length > 0;
+}
+$("#cupons-dias").addEventListener("change", carregarCupons);
+
 // ---------- início ----------
 
 const carregar = {
   alertas: carregarAlertas,
+  cupons: carregarCupons,
   monitores: carregarMonitores,
   canais: carregarCanais,
   ajustes: async () => {
@@ -645,5 +719,6 @@ const carregar = {
     if (antes && !ev.payload.rodando && abaAtual === "canais") carregarCanais();
   });
   await listen("alertas-novos", () => carregarAlertas());
+  await listen("status", (ev) => !ev.payload.rodando && abaAtual === "cupons" && carregarCupons());
   await listen("alertas-lidos", () => carregarAlertas());
 })();

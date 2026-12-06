@@ -5,5 +5,5 @@ pub mod pelando;
 pub mod telegram;
 
 pub use http::{Cliente, ErroHttp};
-pub use telegram::{Canal, PostTelegram, ler_canal, ler_previa};
+pub use telegram::{Canal, Leitura, PostTelegram, Recuperacao, ler_canal, ler_canal_recuperando, ler_previa};
 pub use pelando::OfertaPelando;

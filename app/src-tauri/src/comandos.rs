@@ -332,6 +332,10 @@ pub struct AlertaView {
     texto: String,
     criado_em: DateTime<Utc>,
     visto: bool,
+    condicoes: Vec<String>,
+    publicado_em: Option<DateTime<Utc>>,
+    /// Publicado bem antes de ser lido: veio do período em que o app esteve fechado.
+    recuperado: bool,
 }
 
 #[tauri::command]
@@ -350,8 +354,63 @@ pub fn alertas(estado: State<Estado>, limite: Option<usize>) -> R<Vec<AlertaView
             link: a.link,
             origem: a.origem,
             texto: a.texto,
+            recuperado: a.publicado_em.is_some_and(|p| a.criado_em - p > promo_motor::ATRASO_RECUPERADO),
             criado_em: a.criado_em,
             visto: a.visto,
+            condicoes: a.condicoes,
+            publicado_em: a.publicado_em,
+        })
+        .collect())
+}
+
+// ---------- cupons conhecidos ----------
+
+#[derive(Serialize)]
+pub struct OfertaView {
+    titulo: String,
+    link: String,
+    visto_em: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+pub struct CupomView {
+    codigo: String,
+    loja: Option<String>,
+    /// "10% OFF · limite R$ 150,00 · Tecnologia e Eletrodom" (ou "valor não informado")
+    resumo: String,
+    condicoes: Vec<String>,
+    conferido_em: Option<DateTime<Utc>>,
+    conferido_origem: Option<String>,
+    ofertas: Vec<OfertaView>,
+    ultimo_visto: DateTime<Utc>,
+}
+
+/// Cupons vistos nos últimos `dias`: valor, condições, se foram conferidos num post do
+/// próprio cupom e em quais ofertas de produto apareceram.
+#[tauri::command]
+pub fn cupons(estado: State<Estado>, dias: Option<i64>) -> R<Vec<CupomView>> {
+    let desde = Utc::now() - chrono::Duration::days(dias.unwrap_or(7).clamp(1, 60));
+    Ok(store!(estado)
+        .cupons_recentes(desde, 300)
+        .map_err(txt)?
+        .into_iter()
+        .map(|c| {
+            let mut so_valor = c.detalhe.clone();
+            so_valor.condicoes.clear();
+            CupomView {
+                resumo: so_valor.resumo(),
+                condicoes: c.detalhe.condicoes,
+                loja: c.loja.map(|s| Loja::de_slug(&s).map_or(s, |l| l.nome().to_string())),
+                codigo: c.codigo,
+                conferido_em: c.conferido_em,
+                conferido_origem: c.conferido_origem,
+                ofertas: c
+                    .ofertas
+                    .into_iter()
+                    .map(|o| OfertaView { titulo: o.titulo, link: o.link, visto_em: o.visto_em })
+                    .collect(),
+                ultimo_visto: c.ultimo_visto,
+            }
         })
         .collect())
 }
@@ -470,6 +529,8 @@ pub async fn testar_alerta(app: AppHandle, estado: State<'_, Estado>) -> R<()> {
             preco: Some("R$ 229,90".into()),
             detalhe: "preço efetivo ≤ R$ 240,00 · Amazon".into(),
             link: String::new(),
+            condicoes: vec!["cupom BARRA10: 10% OFF · limite R$ 30,00".into(), "só no app".into()],
+            aviso: None,
         }],
     );
     if let Some(s) = som {

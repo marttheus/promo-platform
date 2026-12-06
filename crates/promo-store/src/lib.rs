@@ -2,6 +2,7 @@
 //! Tudo que entra passa pela validação do domínio; o que sai já é tipo válido.
 
 use chrono::{DateTime, Duration, Utc};
+use promo_core::cupom::DetalheCodigo;
 use promo_core::{Centavos, Disparo, Monitor, MonitorCfg, PesquisaPreco, TipoMonitor, monitor::ErroMonitor};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
@@ -74,7 +75,50 @@ const MIGRACOES: &[&str] = &[r#"
         criado_em  TEXT NOT NULL
     );
     CREATE INDEX pesquisas_monitor ON pesquisas_preco(monitor_id, criado_em);
+"#, r#"
+    ALTER TABLE alertas ADD COLUMN condicoes TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE alertas ADD COLUMN publicado_em TEXT;
+    CREATE TABLE cupons (
+        codigo           TEXT PRIMARY KEY,
+        loja             TEXT,
+        detalhe          TEXT NOT NULL,
+        conferido_em     TEXT,
+        conferido_origem TEXT,
+        primeiro_visto   TEXT NOT NULL,
+        ultimo_visto     TEXT NOT NULL
+    );
+    CREATE TABLE cupom_ofertas (
+        codigo   TEXT NOT NULL REFERENCES cupons(codigo) ON DELETE CASCADE,
+        oferta   TEXT NOT NULL,
+        titulo   TEXT NOT NULL,
+        link     TEXT NOT NULL,
+        visto_em TEXT NOT NULL,
+        PRIMARY KEY (codigo, oferta)
+    );
+    CREATE INDEX cupons_visto ON cupons(ultimo_visto);
 "#];
+
+/// Cupom que já apareceu em algum post: o que se sabe dele e em quais ofertas foi citado.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CupomConhecido {
+    pub codigo: String,
+    pub loja: Option<String>,
+    /// Valor e condições. Só tem valor se algum post do próprio cupom trouxe.
+    pub detalhe: DetalheCodigo,
+    /// Quando e onde um post do próprio cupom trouxe valor e condições.
+    pub conferido_em: Option<DateTime<Utc>>,
+    pub conferido_origem: Option<String>,
+    pub ofertas: Vec<OfertaComCupom>,
+    pub primeiro_visto: DateTime<Utc>,
+    pub ultimo_visto: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfertaComCupom {
+    pub titulo: String,
+    pub link: String,
+    pub visto_em: DateTime<Utc>,
+}
 
 pub struct Store {
     con: Connection,
@@ -104,6 +148,10 @@ pub struct Alerta {
     pub texto: String,
     pub criado_em: DateTime<Utc>,
     pub visto: bool,
+    pub condicoes: Vec<String>,
+    /// Quando a oferta foi publicada na fonte (se a fonte diz). Bem antes de `criado_em`
+    /// = alerta recuperado do período em que o app esteve fechado.
+    pub publicado_em: Option<DateTime<Utc>>,
 }
 
 /// Pesquisa de preço-alvo gravada, com de onde veio e se já foi aplicada.
@@ -124,6 +172,7 @@ pub struct Contexto<'a> {
     pub origem: &'a str,
     pub texto: &'a str,
     pub agora: DateTime<Utc>,
+    pub publicado_em: Option<DateTime<Utc>>,
 }
 
 fn ts(d: DateTime<Utc>) -> String {
@@ -405,8 +454,9 @@ impl Store {
         }
         let loja = d.loja.map(|l| l.slug().to_string());
         self.con.execute(
-            "INSERT INTO alertas (monitor_id, chave, preco, titulo, motivo, loja, link, origem, texto, criado_em)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO alertas (monitor_id, chave, preco, titulo, motivo, loja, link, origem, texto, criado_em,
+                                  condicoes, publicado_em)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 d.monitor_id,
                 d.chave,
@@ -417,7 +467,9 @@ impl Store {
                 ctx.link,
                 ctx.origem,
                 ctx.texto,
-                ts(ctx.agora)
+                ts(ctx.agora),
+                serde_json::to_string(&d.condicoes).expect("lista serializa"),
+                ctx.publicado_em.map(ts)
             ],
         )?;
         Ok(Some(Alerta {
@@ -433,12 +485,15 @@ impl Store {
             texto: ctx.texto.to_string(),
             criado_em: ctx.agora,
             visto: false,
+            condicoes: d.condicoes.clone(),
+            publicado_em: ctx.publicado_em,
         }))
     }
 
     pub fn alertas_recentes(&self, limite: usize) -> Resultado<Vec<Alerta>> {
         let mut st = self.con.prepare(
-            "SELECT id, monitor_id, chave, preco, titulo, motivo, loja, link, origem, texto, criado_em, visto
+            "SELECT id, monitor_id, chave, preco, titulo, motivo, loja, link, origem, texto, criado_em, visto,
+                    condicoes, publicado_em
              FROM alertas ORDER BY id DESC LIMIT ?1",
         )?;
         let it = st.query_map([limite as i64], |r| {
@@ -455,6 +510,8 @@ impl Store {
                 texto: r.get(9)?,
                 criado_em: ler_ts(r.get(10)?).unwrap_or_default(),
                 visto: r.get(11)?,
+                condicoes: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or_default(),
+                publicado_em: ler_ts(r.get(13)?),
             })
         })?;
         Ok(it.collect::<Result<_, _>>()?)
@@ -473,6 +530,115 @@ impl Store {
     pub fn nao_vistos(&self) -> Resultado<usize> {
         let n: i64 = self.con.query_row("SELECT COUNT(*) FROM alertas WHERE visto = 0", [], |r| r.get(0))?;
         Ok(usize::try_from(n).unwrap_or(0))
+    }
+
+    // ---------- cupons conhecidos ----------
+
+    /// Viu o código num post (de cupom ou de produto). Cria o registro se for novo.
+    pub fn registrar_cupom_visto(&self, codigo: &str, loja: Option<&str>, quando: DateTime<Utc>) -> Resultado<()> {
+        let vazio = serde_json::to_string(&DetalheCodigo { codigo: codigo.into(), ..Default::default() }).expect("serializa");
+        self.con.execute(
+            "INSERT INTO cupons (codigo, loja, detalhe, primeiro_visto, ultimo_visto) VALUES (?1, ?2, ?3, ?4, ?4)
+             ON CONFLICT(codigo) DO UPDATE SET ultimo_visto = MAX(ultimo_visto, excluded.ultimo_visto),
+                                               loja = COALESCE(cupons.loja, excluded.loja)",
+            params![codigo, loja, vazio, ts(quando)],
+        )?;
+        Ok(())
+    }
+
+    /// Post do próprio cupom, com valor: guarda valor e condições (o mais recente vale).
+    pub fn registrar_cupom_conferido(
+        &self,
+        d: &DetalheCodigo,
+        loja: Option<&str>,
+        origem: &str,
+        quando: DateTime<Utc>,
+    ) -> Resultado<()> {
+        self.registrar_cupom_visto(&d.codigo, loja, quando)?;
+        let mut guardado = d.clone();
+        guardado.conferido_em = None;
+        guardado.visto_em_ofertas = 0;
+        self.con.execute(
+            "UPDATE cupons SET detalhe = ?1, conferido_em = ?2, conferido_origem = ?3, loja = COALESCE(?4, loja)
+             WHERE codigo = ?5 AND (conferido_em IS NULL OR conferido_em <= ?2)",
+            params![serde_json::to_string(&guardado).expect("serializa"), ts(quando), origem, loja, d.codigo],
+        )?;
+        Ok(())
+    }
+
+    /// O código apareceu numa oferta de produto. `oferta` identifica o produto (mesma
+    /// oferta em dois canais conta uma vez).
+    pub fn registrar_cupom_em_oferta(
+        &self,
+        codigo: &str,
+        loja: Option<&str>,
+        oferta: &str,
+        titulo: &str,
+        link: &str,
+        quando: DateTime<Utc>,
+    ) -> Resultado<()> {
+        self.registrar_cupom_visto(codigo, loja, quando)?;
+        self.con.execute(
+            "INSERT OR IGNORE INTO cupom_ofertas (codigo, oferta, titulo, link, visto_em) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![codigo, oferta, titulo, link, ts(quando)],
+        )?;
+        Ok(())
+    }
+
+    pub fn cupom(&self, codigo: &str) -> Resultado<Option<CupomConhecido>> {
+        let mut v = self.ler_cupons("WHERE codigo = ?1", params![codigo])?;
+        Ok(v.pop())
+    }
+
+    /// Cupons vistos desde `desde`, mais recentes primeiro.
+    pub fn cupons_recentes(&self, desde: DateTime<Utc>, limite: usize) -> Resultado<Vec<CupomConhecido>> {
+        self.ler_cupons("WHERE ultimo_visto >= ?1 ORDER BY ultimo_visto DESC LIMIT ?2", params![ts(desde), limite as i64])
+    }
+
+    fn ler_cupons(&self, filtro: &str, p: &[&dyn rusqlite::ToSql]) -> Resultado<Vec<CupomConhecido>> {
+        let mut st = self.con.prepare(&format!(
+            "SELECT codigo, loja, detalhe, conferido_em, conferido_origem, primeiro_visto, ultimo_visto FROM cupons {filtro}"
+        ))?;
+        let linhas = st.query_map(p, |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for l in linhas {
+            let (codigo, loja, detalhe, conferido_em, conferido_origem, primeiro, ultimo) = l?;
+            let detalhe = serde_json::from_str(&detalhe)
+                .unwrap_or_else(|_| DetalheCodigo { codigo: codigo.clone(), ..Default::default() });
+            let mut st = self.con.prepare_cached(
+                "SELECT titulo, link, visto_em FROM cupom_ofertas WHERE codigo = ?1 ORDER BY visto_em DESC",
+            )?;
+            let ofertas = st
+                .query_map([&codigo], |r| {
+                    Ok(OfertaComCupom {
+                        titulo: r.get(0)?,
+                        link: r.get(1)?,
+                        visto_em: ler_ts(r.get(2)?).unwrap_or_default(),
+                    })
+                })?
+                .collect::<Result<_, _>>()?;
+            out.push(CupomConhecido {
+                codigo,
+                loja,
+                detalhe,
+                conferido_em: ler_ts(conferido_em),
+                conferido_origem,
+                ofertas,
+                primeiro_visto: ler_ts(Some(primeiro)).unwrap_or_default(),
+                ultimo_visto: ler_ts(Some(ultimo)).unwrap_or_default(),
+            });
+        }
+        Ok(out)
     }
 
     // ---------- config ----------
@@ -530,11 +696,12 @@ mod testes {
             titulo: "t".into(),
             motivo: "m".into(),
             loja: None,
+            condicoes: vec!["só no app".into()],
         }
     }
 
     fn ctx(agora: DateTime<Utc>) -> Contexto<'static> {
-        Contexto { link: "https://x", origem: "@canal", texto: "texto", agora }
+        Contexto { link: "https://x", origem: "@canal", texto: "texto", agora, publicado_em: Some(agora - Duration::hours(5)) }
     }
 
     #[test]
@@ -679,5 +846,49 @@ mod testes {
         assert!(matches!(s.aplicar_pesquisa(p, 99, agora()), Err(ErroStore::MonitorInexistente(99))));
         assert!(matches!(s.aplicar_pesquisa(42, m, agora()), Err(ErroStore::PesquisaInexistente(42))));
         assert!(s.registrar_pesquisa(&pesquisa(), Some(99), None, agora()).is_err());
+    }
+
+    #[test]
+    fn alerta_guarda_condicoes_e_quando_foi_publicado() {
+        let s = Store::em_memoria().unwrap();
+        s.registrar_se_novo(&disparo("cupom:X", None), &ctx(agora())).unwrap();
+        let a = &s.alertas_recentes(1).unwrap()[0];
+        assert_eq!(a.condicoes, ["só no app"]);
+        assert_eq!(a.publicado_em, Some(agora() - Duration::hours(5)));
+    }
+
+    #[test]
+    fn cupom_conhecido_conferido_e_ofertas() {
+        let s = Store::em_memoria().unwrap();
+        assert!(s.cupom("PROMOTECHCASA").unwrap().is_none());
+        // primeiro aparece em duas ofertas (uma delas repetida em outro canal)
+        for (oferta, t) in [("MLB1", "Purificador"), ("MLB2", "Adega"), ("MLB1", "Purificador")] {
+            s.registrar_cupom_em_oferta("PROMOTECHCASA", Some("mercadolivre"), oferta, t, "https://meli.la/x", agora()).unwrap();
+        }
+        let c = s.cupom("PROMOTECHCASA").unwrap().unwrap();
+        assert_eq!(c.ofertas.len(), 2);
+        assert!(c.conferido_em.is_none());
+        assert!(!c.detalhe.tem_valor());
+        // depois o post do próprio cupom traz valor e condições
+        let d = DetalheCodigo {
+            codigo: "PROMOTECHCASA".into(),
+            off_pct: Some(10),
+            teto: Some(Centavos::de_reais(150)),
+            condicoes: vec!["Tecnologia e Eletrodom".into()],
+            ..Default::default()
+        };
+        let depois = agora() + Duration::hours(1);
+        s.registrar_cupom_conferido(&d, None, "@focandoeletro", depois).unwrap();
+        // um post mais antigo (recuperado depois) não sobrescreve o mais novo
+        let velho = DetalheCodigo { off_pct: Some(5), ..d.clone() };
+        s.registrar_cupom_conferido(&velho, None, "@outro", agora()).unwrap();
+        let c = s.cupom("PROMOTECHCASA").unwrap().unwrap();
+        assert_eq!(c.detalhe, d);
+        assert_eq!(c.conferido_em, Some(depois));
+        assert_eq!(c.conferido_origem.as_deref(), Some("@focandoeletro"));
+        assert_eq!(c.loja.as_deref(), Some("mercadolivre"));
+        assert_eq!(c.ultimo_visto, depois);
+        assert_eq!(s.cupons_recentes(agora(), 10).unwrap().len(), 1);
+        assert!(s.cupons_recentes(depois + Duration::minutes(1), 10).unwrap().is_empty());
     }
 }

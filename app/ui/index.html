@@ -18,7 +18,6 @@
 
   <nav class="abas" role="tablist">
     <button role="tab" data-aba="alertas" aria-selected="true">Alertas <span id="badge" class="badge" hidden></span></button>
-    <button role="tab" data-aba="cupons" aria-selected="false">Cupons</button>
     <button role="tab" data-aba="monitores" aria-selected="false">Monitores</button>
     <button role="tab" data-aba="canais" aria-selected="false">Canais</button>
     <button role="tab" data-aba="ajustes" aria-selected="false">Ajustes</button>
@@ -44,24 +43,6 @@
         <ul id="lista-lidos" class="lista lidos"></ul>
       </section>
       <p id="vazio-alertas" class="vazio" hidden>Nenhum alerta ainda. Quando um monitor bater, ele aparece aqui e num pop-up no canto da tela.</p>
-    </section>
-
-    <section id="aba-cupons" class="aba" role="tabpanel" hidden>
-      <div class="barra">
-        <h2>Cupons vistos</h2>
-        <label class="check">
-          <select id="cupons-dias">
-            <option value="1">últimas 24 h</option>
-            <option value="3">últimos 3 dias</option>
-            <option value="7" selected>últimos 7 dias</option>
-            <option value="30">últimos 30 dias</option>
-          </select>
-        </label>
-      </div>
-      <p class="ajuda">Todos os códigos que apareceram nos canais, com valor e condições. <strong>Conferido</strong>: um post
-        do próprio cupom trouxe o valor. <strong>Não conferido</strong>: o código só apareceu citado em ofertas de produto.</p>
-      <ul id="lista-cupons" class="lista"></ul>
-      <p id="vazio-cupons" class="vazio" hidden>Nenhum cupom visto neste período.</p>
     </section>
 
     <section id="aba-monitores" class="aba" role="tabpanel" hidden>

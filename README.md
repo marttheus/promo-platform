@@ -11,7 +11,7 @@ computador: sem conta, sem servidor, sem anúncio.
 - **Monitores de cupom:** valor mínimo em R$ ou %, por loja; cupons com horário marcado.
 - **Condições dos cupons:** cada código vem com valor, mínimo, limite e categoria da própria linha
   (num "listão" cada código tem os seus), além de só no app, Prime/Meli+, primeira compra, cartão,
-  horário, validade e produtos selecionados. A aba **Cupons** lista tudo o que foi visto.
+  horário, validade e produtos selecionados. Aparecem no alerta do monitor que bateu.
 - **Cupom dentro de oferta de produto:** o código citado numa oferta ("Use o cupom X") é cruzado
   com o post do próprio cupom: se já foi **conferido**, mostra valor e condições de lá; se não,
   avisa como "não conferido". Num monitor com valor mínimo, só entra depois de aparecer em 2 ofertas
@@ -25,7 +25,8 @@ computador: sem conta, sem servidor, sem anúncio.
   nas ofertas do [Pelando](https://www.pelando.com.br), que reúne as lojas. Grátis, sem IA, com pausa
   entre buscas e respeitando o `robots.txt`. As lojas não são consultadas direto: Zoom, Buscapé e
   Promobit proíbem robôs na busca, e Amazon/Mercado Livre/Magalu só liberam por API de parceiro.
-- **Silêncio quando nada bate.** Nada é comprado, postado ou enviado em seu nome.
+- **Silêncio quando nada bate.** Nada é comprado, postado ou enviado em seu nome. Sem nenhum
+  monitor ativo, o app não lê canal nem faz busca.
 - **Pesquisa de preço-alvo com IA (opcional):** com o [Claude Code](https://docs.anthropic.com/en/docs/claude-code/setup)
   instalado e uma assinatura do Claude (Pro ou Max), o app pesquisa o histórico de preço na web e sugere
   um alvo com as fontes. Sem isso, tudo o mais funciona e você digita o alvo.

@@ -104,6 +104,7 @@ function desenharStatus(s) {
     txt += s.pausado ? " · pausado" : s.proxima ? ` · próxima ${relativo(s.proxima)}` : "";
   }
   if (s.resumo && s.resumo.startsWith("nenhum canal")) txt = "Nenhum canal cadastrado: adicione na aba Canais";
+  if (s.resumo && s.resumo.startsWith("nenhum monitor")) txt = "Nenhum monitor ativo: nada é lido até você criar um na aba Monitores";
   p.textContent = txt;
   p.title = s.resumo || "";
   $("#btn-pausar").textContent = s.pausado ? "Retomar" : "Pausar";
@@ -642,56 +643,6 @@ $("#ia-ativa").addEventListener("change", async (ev) => {
   desenharIa();
 });
 
-// ---------- cupons ----------
-
-function itemCupom(c) {
-  const conferido = c.conferido_em
-    ? el("span", { class: "chip", text: `conferido · ${c.conferido_origem || "post do cupom"} ${hora(c.conferido_em)}` })
-    : el("span", { class: "chip ruim", text: "não conferido" });
-  const ofertas = c.ofertas.length
-    ? el(
-        "details",
-        {},
-        el("summary", { text: `Citado em ${c.ofertas.length} oferta(s)` }),
-        el(
-          "ul",
-          { class: "condicoes" },
-          c.ofertas.map((o) =>
-            el("li", {}, el("a", { href: "#", text: o.titulo, onclick: (ev) => (ev.preventDefault(), chamar("abrir_link", { url: o.link })) }), ` · ${hora(o.visto_em)}`)
-          )
-        )
-      )
-    : null;
-  return el(
-    "li",
-    { class: "alerta cupom" },
-    el(
-      "div",
-      {},
-      el("div", { class: "titulo codigo", text: c.codigo }),
-      el("div", { class: "meta", text: c.resumo }),
-      listaCondicoes(c.condicoes)
-    ),
-    el("div", { class: "meta", text: `visto ${relativo(c.ultimo_visto)}` }),
-    el(
-      "div",
-      { class: "acoes" },
-      c.loja ? el("span", { class: "chip", text: c.loja }) : null,
-      conferido,
-      el("span", { class: "espaco" }),
-      el("button", { type: "button", class: "sec", text: "Copiar código", onclick: () => navigator.clipboard.writeText(c.codigo).then(() => aviso(`${c.codigo} copiado`)) })
-    ),
-    ofertas
-  );
-}
-
-async function carregarCupons() {
-  const lista = await chamar("cupons", { dias: Number($("#cupons-dias").value) });
-  $("#lista-cupons").replaceChildren(...lista.map(itemCupom));
-  $("#vazio-cupons").hidden = lista.length > 0;
-}
-$("#cupons-dias").addEventListener("change", carregarCupons);
-
 // ---------- atualização ----------
 
 let atualizacao = { atual: "", disponivel: null };
@@ -747,7 +698,6 @@ $("#faixa-instalar").addEventListener("click", instalarAtualizacao);
 
 const carregar = {
   alertas: carregarAlertas,
-  cupons: carregarCupons,
   monitores: carregarMonitores,
   canais: carregarCanais,
   ajustes: async () => {
@@ -770,7 +720,6 @@ const carregar = {
     if (antes && !ev.payload.rodando && abaAtual === "canais") carregarCanais();
   });
   await listen("alertas-novos", () => carregarAlertas());
-  await listen("status", (ev) => !ev.payload.rodando && abaAtual === "cupons" && carregarCupons());
   await listen("alertas-lidos", () => carregarAlertas());
   atualizacao = await invoke("atualizacao_status");
   desenharAtualizacao();

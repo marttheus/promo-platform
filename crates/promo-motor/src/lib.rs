@@ -79,6 +79,8 @@ pub struct Relatorio {
     pub paginas_extras: usize,
     /// Canais em que a recuperação parou antes do último post visto (posts perdidos).
     pub lacunas: Vec<String>,
+    /// Nenhum monitor ativo: nada foi lido.
+    pub sem_monitores: bool,
     pub achados: Vec<Achado>,
     /// Em dry-run nada é gravado; isto evita listar o mesmo item duas vezes na mesma rodada.
     vistos_na_rodada: std::collections::HashSet<(i64, String)>,
@@ -90,6 +92,9 @@ impl Relatorio {
     }
 
     pub fn resumo(&self) -> String {
+        if self.sem_monitores {
+            return "nenhum monitor ativo: nada lido".into();
+        }
         let mut r = format!(
             "canais ok {}/{} | falhas {:?} | descansando {:?} | posts novos {} | achados {} (novos {})",
             self.canais_ok.len(),
@@ -117,6 +122,12 @@ impl Relatorio {
 pub fn varrer_telegram(store: &Store, cliente: &Cliente, agora: DateTime<Utc>, op: Opcoes) -> Result<Relatorio, ErroStore> {
     let monitores = store.monitores_ativos()?;
     let mut rel = Relatorio::default();
+    // Sem monitor ativo não há o que avisar: não lê canal nenhum, nem avança o cursor.
+    // Quando um monitor for criado, a próxima rodada recupera o que saiu (até 12h).
+    if monitores.is_empty() {
+        rel.sem_monitores = true;
+        return Ok(rel);
+    }
     let mut alvos: Vec<(Canal, Option<i64>)> = Vec::new();
     for c in store.listar_canais()?.into_iter().filter(|c| c.ativo) {
         if c.descanso_ate.is_some_and(|d| d > agora) {
@@ -442,6 +453,22 @@ mod testes {
         assert_eq!(chaves, ["cupom:NKLCAN79", "produto:barra de porta domyos de r 299 por r 229 90"]);
         assert_eq!(s.listar_canais().unwrap()[0].ultimo_post, Some(4));
         assert_eq!(s.alertas_recentes(10).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn sem_monitor_ativo_nao_le_nada() {
+        let s = Store::em_memoria().unwrap();
+        s.adicionar_canal("canal").unwrap();
+        let cfg = MonitorCfg { nome: "Cupons".into(), tipo: TipoMonitor::Cupom, ativo: false, ..Default::default() };
+        s.salvar_monitor(&cfg, agora()).unwrap();
+        // Se tentasse ler, o canal apareceria em `canais_ok` ou em `falhas`.
+        let rel = varrer_telegram(&s, &Cliente::new(std::time::Duration::from_millis(1)), agora(), Opcoes::default()).unwrap();
+        assert!(rel.sem_monitores);
+        assert!(rel.canais_ok.is_empty() && rel.falhas.is_empty());
+        assert_eq!(rel.resumo(), "nenhum monitor ativo: nada lido");
+        assert_eq!(s.listar_canais().unwrap()[0].ultimo_post, None, "cursor não anda");
+        let busca = varrer_buscas(&s, &Cliente::new(std::time::Duration::from_millis(1)), agora(), Opcoes::default()).unwrap();
+        assert!(busca.canais_ok.is_empty() && busca.falhas.is_empty());
     }
 
     #[test]

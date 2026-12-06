@@ -590,11 +590,6 @@ impl Store {
         Ok(v.pop())
     }
 
-    /// Cupons vistos desde `desde`, mais recentes primeiro.
-    pub fn cupons_recentes(&self, desde: DateTime<Utc>, limite: usize) -> Resultado<Vec<CupomConhecido>> {
-        self.ler_cupons("WHERE ultimo_visto >= ?1 ORDER BY ultimo_visto DESC LIMIT ?2", params![ts(desde), limite as i64])
-    }
-
     fn ler_cupons(&self, filtro: &str, p: &[&dyn rusqlite::ToSql]) -> Resultado<Vec<CupomConhecido>> {
         let mut st = self.con.prepare(&format!(
             "SELECT codigo, loja, detalhe, conferido_em, conferido_origem, primeiro_visto, ultimo_visto FROM cupons {filtro}"
@@ -888,7 +883,5 @@ mod testes {
         assert_eq!(c.conferido_origem.as_deref(), Some("@focandoeletro"));
         assert_eq!(c.loja.as_deref(), Some("mercadolivre"));
         assert_eq!(c.ultimo_visto, depois);
-        assert_eq!(s.cupons_recentes(agora(), 10).unwrap().len(), 1);
-        assert!(s.cupons_recentes(depois + Duration::minutes(1), 10).unwrap().is_empty());
     }
 }

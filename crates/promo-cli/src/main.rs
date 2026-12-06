@@ -46,14 +46,6 @@ enum Cmd {
         #[arg(long, default_value_t = 20)]
         limite: usize,
     },
-    /// Cupons vistos nos canais: valor, condições, se já foi conferido e em quais ofertas apareceu
-    Cupons {
-        /// Só os vistos nos últimos N dias
-        #[arg(long, default_value_t = 7)]
-        dias: i64,
-        #[arg(long, default_value_t = 50)]
-        limite: usize,
-    },
 }
 
 #[derive(Subcommand)]
@@ -425,31 +417,6 @@ fn main() -> Result<()> {
                 for c in &a.condicoes {
                     println!("    · {c}");
                 }
-            }
-        }
-        Cmd::Cupons { dias, limite } => {
-            let cupons = store.cupons_recentes(agora - Duration::days(dias), limite)?;
-            if cupons.is_empty() {
-                println!("nenhum cupom visto nos últimos {dias} dias");
-            }
-            for c in cupons {
-                let loja = c.loja.as_deref().and_then(Loja::de_slug).map(|l| format!(" ({})", l.nome())).unwrap_or_default();
-                println!("{}{loja} — {}", c.codigo, c.detalhe.resumo());
-                match (&c.conferido_em, &c.conferido_origem) {
-                    (Some(em), origem) => println!(
-                        "    conferido: post do cupom em {} ({})",
-                        origem.as_deref().unwrap_or("?"),
-                        em.with_timezone(&Local).format("%d/%m %H:%M")
-                    ),
-                    (None, _) => println!("    não conferido: nenhum post do próprio cupom com valor"),
-                }
-                if !c.ofertas.is_empty() {
-                    println!("    citado em {} oferta(s):", c.ofertas.len());
-                    for o in c.ofertas.iter().take(5) {
-                        println!("      - {} {}", o.titulo, o.link);
-                    }
-                }
-                println!("    visto pela última vez {}", ha(c.ultimo_visto, agora));
             }
         }
     }

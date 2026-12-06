@@ -3186,7 +3186,7 @@ dependencies = [
 
 [[package]]
 name = "promo-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3208,7 +3208,7 @@ dependencies = [
 
 [[package]]
 name = "promo-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3222,7 +3222,7 @@ dependencies = [
 
 [[package]]
 name = "promo-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "regex",
@@ -3234,7 +3234,7 @@ dependencies = [
 
 [[package]]
 name = "promo-fontes"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "promo-core",
@@ -3245,7 +3245,7 @@ dependencies = [
 
 [[package]]
 name = "promo-ia"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "promo-core",
  "serde",
@@ -3255,7 +3255,7 @@ dependencies = [
 
 [[package]]
 name = "promo-motor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "promo-core",
@@ -3265,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "promo-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "promo-core",

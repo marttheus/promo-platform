@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 chrono = "0.4.45"
-promo-core = { version = "0.1.0", path = "../promo-core" }
+promo-core = { path = "../promo-core" }
 scraper = "0.29.0"
 thiserror = "2.0.21"
 ureq = "3.5.2"

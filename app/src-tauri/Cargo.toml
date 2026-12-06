@@ -9,11 +9,11 @@ publish.workspace = true
 [dependencies]
 anyhow = "1.0.105"
 chrono = { version = "0.4.45", features = ["serde"] }
-promo-core = { version = "0.1.0", path = "../../crates/promo-core" }
-promo-fontes = { version = "0.1.0", path = "../../crates/promo-fontes" }
-promo-ia = { version = "0.1.0", path = "../../crates/promo-ia" }
-promo-motor = { version = "0.1.0", path = "../../crates/promo-motor" }
-promo-store = { version = "0.1.0", path = "../../crates/promo-store" }
+promo-core = { path = "../../crates/promo-core" }
+promo-fontes = { path = "../../crates/promo-fontes" }
+promo-ia = { path = "../../crates/promo-ia" }
+promo-motor = { path = "../../crates/promo-motor" }
+promo-store = { path = "../../crates/promo-store" }
 rodio = { version = "0.23.0", default-features = false, features = ["wav", "playback"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

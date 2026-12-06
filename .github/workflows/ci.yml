@@ -1,8 +1,7 @@
 name: CI
 
+# Na main quem roda os testes é o release.yml; aqui só os PRs.
 on:
-  push:
-    branches: [main]
   pull_request:
 
 concurrency:

@@ -86,20 +86,20 @@ cd app; npm install; npx tauri build      # gera o instalador em target\release\
 `PROMO_DB` troca o banco (útil para testar sem mexer no seu); `PROMO_CLAUDE` aponta para outro
 executável do Claude Code.
 
-Licença MIT.
+### Versões e releases
 
-### Lançar uma versão
+Todo push na `main` vira uma release (`.github/workflows/release.yml`): o workflow calcula a
+versão, roda os testes, gera o instalador, assina com a chave do updater e publica a release com
+a tag `vX.Y.Z` e o `latest.json` que os apps instalados consultam. As notas são os títulos dos
+commits desde a release anterior. Pushes que só mexem em `.md`/`LICENSE` não geram release; PRs só
+rodam testes e clippy (`ci.yml`).
 
-O CI (`.github/workflows/ci.yml`) roda testes e clippy a cada push. Para publicar:
-
-```powershell
-.\scripts\lancar-versao.ps1 0.2.0 "O que mudou nesta versão"
-```
-
-O script troca a versão nos `Cargo.toml`/`package.json`, faz o commit, cria a tag `v0.2.0` com as
-notas e envia. O workflow `release.yml` gera o instalador, assina com a chave do updater e publica
-a release com o `latest.json` que os apps instalados consultam.
+A versão é a da última tag com o patch +1 (`v0.2.4` → `0.2.5`). Para subir minor ou major, troque
+`version` em `[workspace.package]` do `Cargo.toml` (ex.: `0.3.0`) no mesmo push: se for maior que a
+última tag, é ela que vale.
 
 A chave privada fica fora do repositório (`%USERPROFILE%\.tauri\promo-updater.key`) e no secret
 `TAURI_SIGNING_PRIVATE_KEY` do GitHub. **Se ela se perder, os apps instalados não aceitam mais
 atualizações** (seria preciso reinstalar à mão uma versão com chave nova): guarde uma cópia.
+
+Licença MIT.

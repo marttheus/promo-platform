@@ -1,33 +1,54 @@
-# Publica o instalador quando uma tag vX.Y.Z chega ao GitHub (veja scripts/lancar-versao.ps1).
-# Gera Promo_X.Y.Z_x64-setup.exe, a assinatura (.sig) e o latest.json que o app consulta
-# para saber se há versão nova.
+# Todo push na main vira uma release: calcula a próxima versão, roda os testes, gera o
+# instalador assinado e publica a release (com a tag) e o latest.json que o app consulta.
+#
+# Versão: patch +1 da última tag vX.Y.Z. Para subir minor/major, troque a versão em
+# [workspace.package] do Cargo.toml (ex.: 0.3.0): se ela for maior que a última tag, é usada.
+# Pushes que só mexem em documentação não geram release.
 name: Release
 
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+  workflow_dispatch:
 
 permissions:
   contents: write
+
+# Uma release por vez, em ordem: cada uma depende da tag da anterior.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
-      - name: Confere a tag com a versão do Cargo.toml e lê as notas
+      - name: Calcula a versão e as notas
         id: versao
         shell: bash
         run: |
-          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
-          v=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="promo-app") | .version')
-          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::A tag $GITHUB_REF_NAME não bate com a versão $v do Cargo.toml"
-            exit 1
+          base=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          ultima=$(git tag -l 'v[0-9]*' --sort=-v:refname | head -1)
+          if [ -z "$ultima" ]; then
+            v=$base
+            notas=$(git log --format='- %s' -20 --no-merges)
+          else
+            IFS=. read -r ma mi pa <<< "${ultima#v}"
+            proxima="$ma.$mi.$((pa + 1))"
+            v=$(printf '%s\n%s\n' "$base" "$proxima" | sort -V | tail -1)
+            notas=$(git log --format='- %s' --no-merges "$ultima..HEAD")
           fi
-          notas=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")
-          [ -n "$notas" ] || notas="Versão $v"
+          [ -n "$notas" ] || notas="- Versão $v"
+          echo "Versão: $v (última tag: ${ultima:-nenhuma}, Cargo.toml: $base)"
+          sed -i "0,/^version = \".*\"/s//version = \"$v\"/" Cargo.toml
+          echo "versao=$v" >> "$GITHUB_OUTPUT"
           { echo 'notas<<FIM_NOTAS'; echo "$notas"; echo 'FIM_NOTAS'; } >> "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@stable
@@ -39,7 +60,7 @@ jobs:
           cache-dependency-path: app/package-lock.json
 
       - name: Testes
-        run: cargo test --workspace --locked
+        run: cargo test --workspace
 
       - name: Dependências do Tauri CLI
         working-directory: app
@@ -53,8 +74,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: app
-          tagName: ${{ github.ref_name }}
-          releaseName: Promo ${{ github.ref_name }}
+          tagName: v${{ steps.versao.outputs.versao }}
+          releaseName: Promo v${{ steps.versao.outputs.versao }}
           releaseBody: ${{ steps.versao.outputs.notas }}
+          releaseCommitish: ${{ github.sha }}
           releaseDraft: false
           prerelease: false

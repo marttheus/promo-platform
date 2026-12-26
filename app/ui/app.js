@@ -698,7 +698,6 @@ let instalando = false;
 
 function desenharAtualizacao() {
   const d = atualizacao.disponivel;
-  $("#at-atual").textContent = atualizacao.atual;
   $("#at-situacao").classList.toggle("ok", !d);
   $("#at-situacao").textContent = d
     ? `Versão ${d.versao} disponível (você tem a ${atualizacao.atual}).`
@@ -714,11 +713,11 @@ async function verificarAtualizacao() {
   const b = $("#at-verificar");
   b.disabled = true;
   try {
-    atualizacao = await chamar("verificar_atualizacao");
+    atualizacao = await invoke("verificar_atualizacao");
     desenharAtualizacao();
     if (!atualizacao.disponivel) aviso("Você já está na versão mais recente");
-  } catch {
-    /* erro já mostrado */
+  } catch (e) {
+    aviso(`Não consegui procurar atualização: ${e}`, true);
   } finally {
     b.disabled = false;
   }

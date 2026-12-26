@@ -101,7 +101,7 @@ enum AcaoIa {
         /// Pesquisa e mostra, mas não grava nada
         #[arg(long, conflicts_with = "aplicar")]
         dry_run: bool,
-        /// Modelo do Claude (ex.: haiku, sonnet, opus); padrão: sonnet
+        /// Modelo do Claude (ex.: haiku, sonnet, opus); padrão: claude-sonnet-5-6
         #[arg(long)]
         modelo: Option<String>,
         /// Grava a saída crua do claude neste arquivo (para virar fixture de teste)

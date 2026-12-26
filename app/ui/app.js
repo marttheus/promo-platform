@@ -469,7 +469,7 @@ function mostrarPesquisa(p) {
     p.menor_visto != null ? `menor visto ${reais(p.menor_visto)}` : null,
     p.preco_tipico != null ? `típico ${reais(p.preco_tipico)}` : null,
     `confiança ${nomeConfianca[p.confianca]}`,
-    p.custo_usd != null ? `custo US$ ${p.custo_usd.toFixed(2)}` : null,
+    p.custo_usd != null ? `uso estimado: até US$ ${p.custo_usd.toFixed(2)}` : null,
   ].filter(Boolean);
   caixa.replaceChildren(
     el("div", { class: "meta", text: p.produto }),

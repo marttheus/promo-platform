@@ -56,8 +56,8 @@ só roda se a assinatura bater com a chave pública embutida no app.
    O Promo não vê nem guarda sua senha; ele só pergunta ao Claude Code se há login.
 3. Clique em **Verificar de novo** e marque **Usar pesquisa com IA**.
 
-Cada pesquisa usa o modelo Sonnet, só busca e leitura de páginas (sem acesso a arquivos ou
-comandos), com teto de US$ 1 de uso por pesquisa. A resposta só é aceita com fontes com link e
+Cada pesquisa usa o Sonnet 5.6, com o Haiku 5.5 para ler as páginas, só busca e leitura (sem acesso a
+arquivos ou comandos), com teto de US$ 2 por pesquisa na estimativa do Claude Code (que pode vir acima do real). A resposta só é aceita com fontes com link e
 valores coerentes; o alvo só vai para o monitor quando você clica em usar.
 
 ## Privacidade

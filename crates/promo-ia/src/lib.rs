@@ -13,9 +13,15 @@ use std::time::{Duration, Instant};
 /// Pesquisa com busca na web leva alguns minutos; passou disso, desiste.
 pub const TEMPO_MAXIMO: Duration = Duration::from_secs(10 * 60);
 /// Pesquisa web com resposta estruturada não precisa do modelo mais caro.
-pub const MODELO_PADRAO: &str = "sonnet";
-/// Teto de gasto por pesquisa (a real de 2026-12-04 custou ~US$ 0,56 em 19 turnos).
-pub const TETO_USD: &str = "1.00";
+/// Versão fixa: o apelido "sonnet" depende da versão do Claude Code instalada e pode dar num
+/// modelo antigo.
+pub const MODELO_PADRAO: &str = "claude-sonnet-5-6";
+/// Quem lê as páginas e resultados de busca (o grosso do texto). O Claude Code decide quando
+/// acionar; aqui só se fixa a versão, porque a padrão dele (4.5) custa 10x mais por token.
+pub const MODELO_LEITURA: &str = "claude-haiku-5-5";
+/// Teto por pesquisa, na conta do Claude Code. Versões que não conhecem os modelos 5.x (ex.: 2.1.86)
+/// usam o preço do Sonnet 4.6 para todos: uma pesquisa de ~US$ 0,20 aparece como US$ 0,82.
+pub const TETO_USD: &str = "2.00";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ErroIa {
@@ -151,6 +157,7 @@ fn rodar(exe: &Path, args: Vec<OsString>, entrada: Option<&str>, tempo: Duration
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .current_dir(&pasta)
+        .env("ANTHROPIC_DEFAULT_HAIKU_MODEL", MODELO_LEITURA)
         .stdin(if entrada.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -425,6 +432,8 @@ mod testes {
         assert!(a.contains(&"--strict-mcp-config".to_string()));
         assert!(!a.iter().any(|s| s.contains("bypass")));
         assert_eq!(a[a.len() - 2..], ["--model", "sonnet"]);
+        let padrao = ClaudeCli { modelo: None, ..c }.argumentos("{}");
+        assert_eq!(padrao.last().unwrap(), "claude-sonnet-5-6");
     }
 
     #[test]

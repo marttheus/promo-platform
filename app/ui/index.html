@@ -110,7 +110,7 @@
 
       <h2 class="sub">Pesquisa de preço com IA <span class="chip">opcional</span></h2>
       <div class="cartao ajustes">
-        <p class="ajuda">Sugere um preço-alvo pesquisando o histórico de preço na web, com as fontes. Usa o
+        <p class="ajuda">Sugere o preço-alvo, com as fontes, e as palavras-chave do monitor, pesquisando na web. Usa o
           Claude Code com uma assinatura do Claude (Pro ou Max). Sem isso, o resto do app funciona normalmente:
           você digita o preço-alvo.</p>
         <p id="ia-situacao" class="status-ia">Verificando…</p>
@@ -128,33 +128,38 @@
     <form id="form-monitor" method="dialog">
       <h2 id="dlg-titulo">Novo monitor</h2>
       <input type="hidden" name="id" value="0">
-      <label>Nome <input name="nome" required maxlength="80" placeholder="Barra de porta Domyos"></label>
       <fieldset class="tipo">
         <legend>Tipo</legend>
         <label class="check"><input type="radio" name="tipo" value="produto" checked> Produto</label>
         <label class="check"><input type="radio" name="tipo" value="cupom"> Cupom</label>
       </fieldset>
-      <div class="grade">
-        <label>Pelo menos um destes <input name="algum" placeholder="domyos, barra fixa"></label>
-        <label>Todos estes <input name="todos" placeholder="barra"></label>
-        <label>Nenhum destes <input name="nenhum" placeholder="usad, recondicionad, vitrine"></label>
+      <label><span id="rotulo-nome">O que você procura</span> <input name="nome" required maxlength="80" placeholder="Samsung WindFree Pro Energy 9000"></label>
+      <p class="ajuda so-produto">Basta o título, com marca, modelo e tamanho. Palavras-chave são opcionais.</p>
+      <div class="so-produto ia">
+        <div class="linha-ia">
+          <button type="button" class="sec" id="btn-ia">Sugerir preço e palavras-chave com IA</button>
+          <span id="ia-estado" class="meta">Usa o Claude Code da sua assinatura; leva alguns minutos.</span>
+        </div>
+        <div id="ia-resultado" class="cartao ia-resultado" hidden></div>
       </div>
-      <p class="ajuda">Separe por vírgula. <code>game</code> casa o começo da palavra (games, gamer); <code>tv!</code> só a palavra inteira; <code>re:…</code> é expressão regular. Acentos e maiúsculas não importam.</p>
       <div class="grade so-produto">
         <label>Preço máximo (R$) <input name="preco_max" inputmode="decimal" placeholder="239,90"></label>
         <label>Desconto mínimo (%) <input name="desconto_min_pct" type="number" min="1" max="99"></label>
       </div>
+      <details id="palavras">
+        <summary>Palavras-chave <span id="palavras-resumo"></span></summary>
+        <div class="grade">
+          <label>Precisa ter todas <input name="todos" placeholder="samsung, windfree|wind free, 9000"></label>
+          <label>Precisa ter pelo menos uma <input name="algum" placeholder="domyos, corength"></label>
+          <label>Não pode ter <input name="nenhum" placeholder="usad, recondicionad, vitrine"></label>
+        </div>
+        <p class="ajuda">Separe por vírgula. <code>16gb|16 gb</code> são grafias da mesma coisa: basta uma. <code>game</code> casa o começo da palavra (games, gamer); <code>tv!</code> só a palavra inteira; <code>re:…</code> é expressão regular. Acentos e maiúsculas não importam.</p>
+        <button type="button" class="sec so-produto" id="btn-so-titulo">Limpar e usar só o título</button>
+      </details>
       <div class="so-produto busca-lojas">
         <label class="check"><input name="buscar_lojas" type="checkbox" checked> Buscar também nas lojas (Amazon, Mercado Livre, Magalu… via Pelando)</label>
-        <label>Buscar por <input name="busca" maxlength="100" placeholder="vazio = usa os termos"></label>
+        <label>Buscar por <input name="busca" maxlength="100" placeholder="vazio = usa o título ou as palavras-chave"></label>
         <p id="previa-busca" class="ajuda"></p>
-      </div>
-      <div class="so-produto ia">
-        <div class="linha-ia">
-          <button type="button" class="sec" id="btn-ia">Pesquisar preço-alvo com IA</button>
-          <span id="ia-estado" class="meta">Usa o Claude Code da sua assinatura; leva alguns minutos.</span>
-        </div>
-        <div id="ia-resultado" class="cartao ia-resultado" hidden></div>
       </div>
       <div class="grade so-cupom" hidden>
         <label>Cupom de pelo menos (R$) <input name="cupom_min_reais" inputmode="decimal" placeholder="100"></label>

@@ -216,7 +216,8 @@ function descreverMonitor(m) {
   const partes = [];
   const c = m.casamento;
   if (c.algum.length) partes.push(`algum de: ${c.algum.join(", ")}`);
-  if (c.todos.length) partes.push(`todos: ${c.todos.join(", ")}`);
+  if (c.todos.length) partes.push(`todos: ${c.todos.map((t) => (t.startsWith("re:") ? t : t.replaceAll("|", " ou "))).join(", ")}`);
+  if (m.tipo === "produto" && !c.algum.length && !c.todos.length) partes.push("procura pelo título");
   if (c.nenhum.length) partes.push(`sem: ${c.nenhum.join(", ")}`);
   if (m.tipo === "produto") {
     if (m.preco_max != null) partes.push(`até ${reais(m.preco_max)}`);
@@ -296,7 +297,23 @@ function ajustarTipo() {
   const cupom = formM.elements.tipo.value === "cupom";
   for (const g of formM.querySelectorAll(".so-produto")) g.hidden = cupom;
   for (const g of formM.querySelectorAll(".so-cupom")) g.hidden = !cupom;
+  $("#rotulo-nome").textContent = cupom ? "Nome" : "O que você procura";
+  formM.elements.nome.placeholder = cupom ? "Cupons grandes do Mercado Livre" : "Samsung WindFree Pro Energy 9000";
+  resumirPalavras();
 }
+
+function resumirPalavras() {
+  const f = formM.elements;
+  const vazias = !f.todos.value.trim() && !f.algum.value.trim();
+  const cupom = f.tipo.value === "cupom";
+  $("#palavras-resumo").textContent = vazias ? (cupom ? "(nenhuma: qualquer cupom)" : "(opcional: sem elas vale o título)") : "(em uso no lugar do título)";
+}
+
+$("#btn-so-titulo").addEventListener("click", () => {
+  for (const n of ["algum", "todos", "busca"]) formM.elements[n].value = "";
+  resumirPalavras();
+  atualizarPrevia();
+});
 for (const r of formM.elements.tipo) r.addEventListener("change", ajustarTipo);
 
 function abrirMonitor(m) {
@@ -320,6 +337,7 @@ function abrirMonitor(m) {
   f.buscar_lojas.checked = m?.buscar_lojas ?? true;
   f.busca.value = m?.busca ?? "";
   for (const c of formM.querySelectorAll("[name=loja]")) c.checked = !!m?.lojas.includes(c.value);
+  $("#palavras").open = !!(m && (m.casamento.algum.length || m.casamento.todos.length));
   pesquisaUsada = null;
   $("#ia-resultado").hidden = true;
   desenharIa();
@@ -372,7 +390,7 @@ formM.addEventListener("submit", async (ev) => {
 function formParaPrevia() {
   const f = formM.elements;
   return {
-    id: 0, nome: f.nome.value || "x", tipo: f.tipo.value, ativo: true,
+    id: 0, nome: f.nome.value, tipo: f.tipo.value, ativo: true,
     algum: f.algum.value, todos: f.todos.value, nenhum: f.nenhum.value,
     preco_max: "", desconto_min_pct: null, cupom_min_reais: "", cupom_min_pct: null,
     lojas: [], avisar_horario_marcado: true, nota: "",
@@ -386,11 +404,15 @@ function atualizarPrevia() {
     const p = $("#previa-busca");
     if (!formM.elements.buscar_lojas.checked) { p.textContent = "Só os canais do Telegram."; return; }
     if (statusAtual && statusAtual.busca_ativa === false) { p.textContent = "A busca nas lojas está desligada em Ajustes."; return; }
+    const soTitulo = !formM.elements.todos.value.trim() && !formM.elements.algum.value.trim();
     const t = await invoke("previa_busca", { form: formParaPrevia() }).catch(() => null);
-    p.textContent = t ? `Vai buscar: “${t}”. As regras do monitor (termos, preço, lojas) filtram o resultado.` : "Preencha os termos.";
+    p.textContent = t ? `Vai buscar: “${t}”. ${soTitulo ? "Do título, números e modelo são obrigatórios; em títulos longos pode faltar uma ou outra palavra." : "As palavras-chave, o preço e as lojas filtram o resultado."}` : "Escreva o que você procura.";
   }, 250);
 }
-for (const n of ["nome", "algum", "todos", "busca"]) formM.elements[n].addEventListener("input", atualizarPrevia);
+for (const n of ["nome", "algum", "todos", "busca"]) formM.elements[n].addEventListener("input", () => {
+  resumirPalavras();
+  atualizarPrevia();
+});
 formM.elements.buscar_lojas.addEventListener("change", atualizarPrevia);
 
 // ---------- pesquisa de preço com IA ----------
@@ -407,12 +429,38 @@ function Centavos(txt) {
 
 function produtoDoForm() {
   const f = formM.elements;
+  const nome = f.nome.value.toLowerCase();
+  // Só o que o título ainda não diz; de um termo com grafias, a primeira basta.
   const termos = [f.todos.value, f.algum.value]
     .join(",")
     .split(",")
-    .map((t) => t.trim().replace(/!$/, ""))
-    .filter((t) => t && !t.startsWith("re:"));
+    .filter((t) => !t.trim().startsWith("re:"))
+    .map((t) => t.split("|")[0].trim().replace(/!$/, ""))
+    .filter((t) => t && !nome.includes(t.toLowerCase()));
   return termos.length ? `${f.nome.value.trim()} (${termos.join(", ")})` : f.nome.value.trim();
+}
+
+// Junta as proibidas sugeridas às que o usuário já tinha.
+function somarProibidas(novas) {
+  const atuais = formM.elements.nenhum.value.split(",").map((t) => t.trim()).filter(Boolean);
+  const tem = new Set(atuais.map((t) => t.toLowerCase()));
+  return [...atuais, ...novas.filter((t) => !tem.has(t.toLowerCase()))].join(", ");
+}
+
+function usarPesquisa(p, comPalavras) {
+  const f = formM.elements;
+  f.preco_max.value = reaisCampo(p.preco_alvo);
+  pesquisaUsada = p;
+  if (comPalavras) {
+    f.todos.value = p.termos.todos.join(", ");
+    f.algum.value = "";
+    f.nenhum.value = somarProibidas(p.termos.nenhum);
+    f.busca.value = "";
+    $("#palavras").open = true;
+    resumirPalavras();
+    atualizarPrevia();
+  }
+  aviso("Sugestão preenchida: salve o monitor para gravar");
 }
 
 function mostrarPesquisa(p) {
@@ -424,9 +472,16 @@ function mostrarPesquisa(p) {
     p.custo_usd != null ? `custo US$ ${p.custo_usd.toFixed(2)}` : null,
   ].filter(Boolean);
   caixa.replaceChildren(
+    el("div", { class: "meta", text: p.produto }),
     el("div", {}, el("span", { class: "alvo", text: `Alvo sugerido: ${reais(p.preco_alvo)}` })),
     el("div", { class: "meta", text: extra.join(" · ") }),
     el("div", { text: p.justificativa }),
+    p.termos
+      ? el("div", {},
+          el("div", { text: `Precisa ter: ${p.termos.todos.map((t) => t.replaceAll("|", " ou ")).join(" + ")}` }),
+          p.termos.nenhum.length ? el("div", { text: `Não pode ter: ${p.termos.nenhum.join(", ")}` }) : ""
+        )
+      : el("div", { class: "meta", text: "Sem sugestão confiável de palavras-chave: deixe em branco para valer o título." }),
     el(
       "ul",
       {},
@@ -439,16 +494,9 @@ function mostrarPesquisa(p) {
         )
       )
     ),
-    el("div", {},
-      el("button", {
-        type: "button",
-        text: `Usar ${reais(p.preco_alvo)} como preço máximo`,
-        onclick: () => {
-          formM.elements.preco_max.value = reaisCampo(p.preco_alvo);
-          pesquisaUsada = p;
-          aviso("Alvo preenchido: salve o monitor para gravar");
-        },
-      })
+    el("div", { class: "linha-ia" },
+      p.termos ? el("button", { type: "button", text: "Usar preço e palavras-chave", onclick: () => usarPesquisa(p, true) }) : null,
+      el("button", { type: "button", class: p.termos ? "sec" : null, text: `Usar só o preço (${reais(p.preco_alvo)})`, onclick: () => usarPesquisa(p, false) })
     )
   );
   caixa.hidden = false;
@@ -458,7 +506,7 @@ $("#btn-ia").addEventListener("click", async () => {
   if (pesquisando) return;
   const produto = produtoDoForm();
   if (!produto) {
-    aviso("Dê um nome ao monitor primeiro", true);
+    aviso("Escreva primeiro o que você procura", true);
     return;
   }
   const botao = $("#btn-ia");
@@ -470,7 +518,7 @@ $("#btn-ia").addEventListener("click", async () => {
   try {
     const id = Number(formM.elements.id.value) || null;
     const p = await invoke("pesquisar_preco", { produto, detalhes: formM.elements.nota.value, monitorId: id });
-    estado.textContent = "Pesquisa gravada. Confira as fontes antes de usar o alvo.";
+    estado.textContent = "Pesquisa gravada. Confira antes de usar.";
     mostrarPesquisa(p);
   } catch (e) {
     estado.textContent = String(e);

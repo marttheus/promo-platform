@@ -125,7 +125,7 @@ enum Tipo {
 
 #[derive(Subcommand)]
 enum AcaoMonitor {
-    /// Cria um monitor. Termos: `game` (começo da palavra), `tv!` (palavra inteira), `re:<regex>`
+    /// Cria um monitor. Sem termos, vale o nome. Termos: `16gb|16 gb` (uma das grafias), `game` (começo da palavra), `tv!` (palavra inteira), `re:<regex>`
     Add {
         #[arg(long)]
         nome: String,
@@ -214,6 +214,9 @@ fn imprimir_pesquisa(p: &promo_core::PesquisaPreco) {
         p.confianca.nome()
     );
     println!("    {}", p.justificativa);
+    if let Some(t) = &p.termos {
+        println!("    palavras: todos [{}] · nenhum [{}]", t.todos.join(", "), t.nenhum.join(", "));
+    }
     for f in &p.fontes {
         let preco = f.preco.map(|v| format!(" {v}")).unwrap_or_default();
         let quando = f.quando.as_deref().map(|q| format!(" ({q})")).unwrap_or_default();
@@ -373,7 +376,7 @@ fn main() -> Result<()> {
                             .map(|t| t.trim_end_matches('!').to_string())
                             .filter(|t| !t.starts_with("re:"))
                             .collect::<Vec<_>>();
-                        format!("{} ({})", m.nome, termos.join(", "))
+                        if termos.is_empty() { m.nome.clone() } else { format!("{} ({})", m.nome, termos.join(", ")) }
                     }
                     (None, None) => bail!("diga o produto ou use --monitor <id>"),
                 };

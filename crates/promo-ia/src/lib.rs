@@ -313,7 +313,7 @@ pub fn ler_envelope(stdout: &str) -> Result<(serde_json::Value, Option<f64>), Er
 pub const SCHEMA_PESQUISA: &str = r#"{
   "type": "object",
   "additionalProperties": false,
-  "required": ["produto", "preco_alvo", "menor_preco_visto", "preco_tipico", "confianca", "justificativa", "fontes"],
+  "required": ["produto", "preco_alvo", "menor_preco_visto", "preco_tipico", "confianca", "justificativa", "fontes", "palavras_obrigatorias", "palavras_proibidas", "titulos_exemplo"],
   "properties": {
     "produto": {"type": "string", "description": "Nome do produto como identificado"},
     "preco_alvo": {"type": "number", "description": "Preço em reais (ex.: 239.90) que vale avisar"},
@@ -335,7 +335,15 @@ pub const SCHEMA_PESQUISA: &str = r#"{
           "quando": {"type": ["string", "null"]}
         }
       }
-    }
+    },
+    "palavras_obrigatorias": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Uma lista por característica que todo anúncio do produto traz; dentro dela, as grafias",
+      "items": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+    },
+    "palavras_proibidas": {"type": "array", "items": {"type": "string"}},
+    "titulos_exemplo": {"type": "array", "items": {"type": "string"}, "description": "Títulos de anúncios reais deste produto, copiados das páginas"}
   }
 }"#;
 
@@ -359,6 +367,16 @@ Regras:
 (perto do menor preço visto nos últimos ~6 meses, sem usar um erro de preço isolado).
 - confianca: \"alta\" com várias fontes concordando; \"baixa\" se achou pouca coisa.
 - Valores em reais como número (239.90), sem \"R$\".
+
+Sugira também as palavras que o alerta usa para reconhecer o produto no título dos anúncios:
+- titulos_exemplo: de 3 a 10 títulos de anúncios reais deste produto, copiados das páginas que você viu, de lojas diferentes. Não invente.
+- palavras_obrigatorias: o mínimo que separa este produto dos outros (em geral 2 a 4 itens: marca, linha ou modelo, \
+capacidade ou tamanho). O anúncio precisa ter TODOS os itens, então deixe de fora o que alguns anúncios omitem. \
+Cada item é uma lista de grafias da mesma coisa, ex.: [[\"samsung\"], [\"windfree\", \"wind free\"], [\"9000\", \"9.000\"]].
+- Nunca deixe só a marca ou só a capacidade: casaria com celular, TV e outros produtos. Se o produto é uma categoria \
+(ex.: memória RAM 16GB), use a categoria e a característica.
+- palavras_proibidas: o que aparece em anúncios parecidos que não interessam (ex.: usad, recondicionad, peças, \
+acessórios, outros produtos que citam as mesmas palavras). Cada uma casa pelo começo da palavra.
 
 Responda só com o JSON pedido."
     )
@@ -391,7 +409,7 @@ mod testes {
     #[test]
     fn schema_e_json_valido() {
         let v: serde_json::Value = serde_json::from_str(SCHEMA_PESQUISA).unwrap();
-        assert_eq!(v["required"].as_array().unwrap().len(), 7);
+        assert_eq!(v["required"].as_array().unwrap().len(), 10);
     }
 
     #[test]

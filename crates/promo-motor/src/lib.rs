@@ -365,7 +365,15 @@ pub fn varrer_buscas(store: &Store, cliente: &Cliente, agora: DateTime<Utc>, op:
         if i > 0 {
             std::thread::sleep(PAUSA_ENTRE_BUSCAS);
         }
-        match pelando::buscar(cliente, termo) {
+        let mut resultado = pelando::buscar(cliente, termo);
+        // O Pelando exige todas as palavras: título comprido pode não achar nada.
+        if let (Ok(v), Some(curta)) = (&resultado, m.cfg().busca_reserva())
+            && v.is_empty()
+        {
+            std::thread::sleep(PAUSA_ENTRE_BUSCAS);
+            resultado = pelando::buscar(cliente, &curta);
+        }
+        match resultado {
             Ok(ofertas) => {
                 processar_ofertas(store, m, &ofertas, agora, op, &mut rel)?;
                 rel.canais_ok.push(format!("pelando:{termo}"));

@@ -10,9 +10,10 @@ pub mod pesquisa;
 pub mod preco;
 pub mod termos;
 pub mod texto;
+pub mod titulo;
 
 pub use analise::Analise;
 pub use dinheiro::Centavos;
 pub use loja::Loja;
 pub use monitor::{Disparo, Monitor, MonitorCfg, TipoMonitor};
-pub use pesquisa::{Confianca, Fonte, PesquisaBruta, PesquisaPreco};
+pub use pesquisa::{Confianca, Fonte, PesquisaBruta, PesquisaPreco, TermosSugeridos};

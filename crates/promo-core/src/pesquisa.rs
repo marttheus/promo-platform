@@ -2,6 +2,8 @@
 //! entra como [`PesquisaBruta`] e só vira [`PesquisaPreco`] depois de validada aqui.
 
 use crate::dinheiro::Centavos;
+use crate::termos::{Casamento, CasamentoCfg, Termo};
+use crate::texto::para_busca;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +33,13 @@ pub struct Fonte {
     pub quando: Option<String>,
 }
 
+/// Palavras-chave sugeridas, já na sintaxe do monitor (`todos` com alternativas `a|b`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TermosSugeridos {
+    pub todos: Vec<String>,
+    pub nenhum: Vec<String>,
+}
+
 /// Pesquisa validada: o que o app grava e mostra.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PesquisaPreco {
@@ -41,6 +50,9 @@ pub struct PesquisaPreco {
     pub confianca: Confianca,
     pub justificativa: String,
     pub fontes: Vec<Fonte>,
+    /// `None` em pesquisas antigas ou se as palavras da IA não passaram na conferência.
+    #[serde(default)]
+    pub termos: Option<TermosSugeridos>,
 }
 
 /// Formato pedido à IA (o JSON Schema em `promo-ia` espelha este tipo). Valores em reais.
@@ -54,6 +66,14 @@ pub struct PesquisaBruta {
     pub justificativa: String,
     #[serde(default)]
     pub fontes: Vec<FonteBruta>,
+    /// Cada item é uma característica obrigatória, com suas grafias.
+    #[serde(default)]
+    pub palavras_obrigatorias: Vec<Vec<String>>,
+    #[serde(default)]
+    pub palavras_proibidas: Vec<String>,
+    /// Títulos de anúncios deste produto que a IA viu: servem para conferir as palavras.
+    #[serde(default)]
+    pub titulos_exemplo: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -92,11 +112,74 @@ fn limpar(s: &str, max: usize) -> String {
     s.chars().filter(|c| !c.is_control() || *c == '\n').take(max).collect::<String>().trim().to_string()
 }
 
+/// Uma palavra da IA na forma que o formulário aceita: sem os separadores da sintaxe
+/// (vírgula, barra), sem regex, curta. `None` se não sobra nada.
+fn limpar_palavra(s: &str) -> Option<String> {
+    let s: String = s.chars().map(|c| if c.is_control() || ",|".contains(c) { ' ' } else { c }).collect();
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let serve = !s.starts_with("re:") && s.chars().count() <= 40 && para_busca(&s).trim().chars().count() >= 2;
+    serve.then_some(s)
+}
+
+/// Confere as palavras contra os títulos de anúncio que a própria IA viu. Palavra
+/// "obrigatória" que a maioria dos anúncios não traz faria o monitor nunca avisar: sai.
+/// Proibida que aparece no produto certo também sai.
+fn conferir_termos(
+    obrigatorias: &[Vec<String>],
+    proibidas: &[String],
+    titulos: &[String],
+    produto: &str,
+) -> Option<TermosSugeridos> {
+    let titulos: Vec<&String> = titulos.iter().filter(|t| !t.trim().is_empty()).take(20).collect();
+    let casa = |termo: &str, texto: &str| {
+        Termo::parse(termo)
+            .is_ok_and(|t| Casamento { todos: vec![t], ..Default::default() }.casa(texto))
+    };
+    let mut grupos: Vec<String> = Vec::new();
+    for g in obrigatorias.iter().take(8) {
+        let mut grafias: Vec<String> = Vec::new();
+        for p in g.iter().filter_map(|p| limpar_palavra(p)).take(8) {
+            if !grafias.contains(&p) {
+                grafias.push(p);
+            }
+        }
+        let grupo = grafias.join("|");
+        if !grupo.is_empty() && !grupos.contains(&grupo) {
+            grupos.push(grupo);
+        }
+    }
+    let pedidos = grupos.len();
+    if titulos.len() >= 2 {
+        grupos.retain(|g| titulos.iter().filter(|t| casa(g, t)).count() * 2 >= titulos.len());
+    }
+    // Sobrou uma palavra só de várias: ficaria larga demais ("samsung" casa celular e TV).
+    if grupos.is_empty() || (pedidos > 1 && grupos.len() == 1) {
+        return None;
+    }
+    let mut nenhum: Vec<String> = Vec::new();
+    for p in proibidas.iter().filter_map(|p| limpar_palavra(p)) {
+        if !nenhum.contains(&p) && !casa(&p, produto) && !titulos.iter().any(|t| casa(&p, t)) {
+            nenhum.push(p);
+        }
+    }
+    nenhum.truncate(20);
+    let termos = TermosSugeridos { todos: grupos, nenhum };
+    let cfg = CasamentoCfg { todos: termos.todos.clone(), nenhum: termos.nenhum.clone(), ..Default::default() };
+    let regra = Casamento::compilar(&cfg).ok()?;
+    (titulos.len() < 2 || titulos.iter().any(|t| regra.casa(t))).then_some(termos)
+}
+
 impl PesquisaBruta {
     /// Fronteira: valores em centavos, fontes só com link http(s), alvo coerente.
     /// Número sem fonte não passa: o "menor visto" tem de aparecer numa fonte, senão
     /// vira o menor preço com fonte; e sem duas fontes com preço a confiança não é alta.
     pub fn validar(self) -> Result<PesquisaPreco, ErroPesquisa> {
+        let termos = conferir_termos(
+            &self.palavras_obrigatorias,
+            &self.palavras_proibidas,
+            &self.titulos_exemplo,
+            &self.produto,
+        );
         let preco_alvo = reais(self.preco_alvo, "preco_alvo")?;
         let menor_ia = self.menor_preco_visto.map(|v| reais(v, "menor_preco_visto")).transpose()?;
         let preco_tipico = self.preco_tipico.map(|v| reais(v, "preco_tipico")).transpose()?;
@@ -165,6 +248,7 @@ impl PesquisaBruta {
             confianca,
             justificativa,
             fontes,
+            termos,
         })
     }
 }
@@ -194,6 +278,31 @@ mod testes {
         // link javascript: descartado; preço de centavos na fonte ignorado
         assert_eq!(p.fontes.len(), 2);
         assert_eq!(p.fontes[1].preco, None);
+    }
+
+    fn v(x: &[&str]) -> Vec<String> {
+        x.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn palavras_sao_conferidas_com_os_titulos_vistos() {
+        // Títulos reais do Pelando (2026-12-26): nenhum diz "smart".
+        let titulos = v(&[
+            "Ar Condiconado Inverter Daikin Ecoswing Gold 9000 Btus Frio 220v R-32",
+            "Ar Condicionado Daikin Eco Swing Gold 9.000 BTU/h",
+            "Split Daikin EcoSwing Gold 9000 frio",
+        ]);
+        let obrigatorias = [v(&["Daikin"]), v(&["EcoSwing", "eco swing", "ecoswing"]), v(&["smart"]), v(&["9000", "9.000"])];
+        let t = conferir_termos(&obrigatorias, &v(&["usad", "frio", "re:.*", "controle, remoto"]), &titulos, "Daikin").unwrap();
+        assert_eq!(t.todos, ["daikin", "ecoswing|eco swing", "9000|9.000"]);
+        assert_eq!(t.nenhum, ["usad", "controle remoto"]);
+    }
+
+    #[test]
+    fn palavras_largas_demais_ou_ausentes_nao_viram_sugestao() {
+        let titulos = v(&["Smart TV Samsung", "Samsung Galaxy Buds"]);
+        assert_eq!(conferir_termos(&[v(&["samsung"]), v(&["windfree"])], &[], &titulos, "x"), None);
+        assert_eq!(bruta().validar().unwrap().termos, None);
     }
 
     #[test]

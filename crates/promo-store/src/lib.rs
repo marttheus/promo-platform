@@ -713,7 +713,7 @@ mod testes {
         s.salvar_monitor(&alterado, agora()).unwrap();
         assert_eq!(s.listar_monitores().unwrap()[0].preco_max, Some(Centavos(20000)));
 
-        let invalido = MonitorCfg { nome: "sem termos".into(), preco_max: Some(Centavos(1)), ..Default::default() };
+        let invalido = MonitorCfg { nome: "sem preço nem desconto".into(), ..Default::default() };
         assert!(matches!(s.salvar_monitor(&invalido, agora()), Err(ErroStore::Monitor(_))));
         assert!(matches!(
             s.salvar_monitor(&MonitorCfg { id: 99, ..cfg_barra() }, agora()),
@@ -810,6 +810,7 @@ mod testes {
                 preco: Some(Centavos(21999)),
                 quando: Some("out/2026".into()),
             }],
+            termos: Some(promo_core::TermosSugeridos { todos: vec!["barra".into(), "domyos".into()], nenhum: vec![] }),
         }
     }
 

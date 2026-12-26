@@ -6,6 +6,7 @@ use crate::dinheiro::Centavos;
 use crate::loja::Loja;
 use crate::termos::{Casamento, CasamentoCfg, ErroTermo};
 use crate::texto::titulo_dedup;
+use crate::titulo::{RegraTitulo, busca_curta};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -28,6 +29,7 @@ pub struct MonitorCfg {
     pub tipo: TipoMonitor,
     #[serde(default = "verdadeiro")]
     pub ativo: bool,
+    /// Em monitor de produto, sem "algum" nem "todos" vale o título ([`RegraTitulo`]).
     #[serde(default)]
     pub casamento: CasamentoCfg,
     /// Avisa quando o preço efetivo for até este valor.
@@ -61,7 +63,8 @@ fn verdadeiro() -> bool {
 
 impl MonitorCfg {
     /// O que buscar nas lojas, se este monitor busca: só produto, ativo e com a opção ligada.
-    /// Sem texto próprio, usa os termos ("todos" + o primeiro de "algum"); regex fica de fora.
+    /// Sem texto próprio, usa os termos ("todos" + o primeiro de "algum"); regex fica de fora
+    /// e, de um termo com alternativas, vai a primeira.
     pub fn termo_de_busca(&self) -> Option<String> {
         if self.tipo != TipoMonitor::Produto || !self.ativo || !self.buscar_lojas {
             return None;
@@ -69,21 +72,38 @@ impl MonitorCfg {
         let bruto = if !self.busca.trim().is_empty() {
             self.busca.clone()
         } else {
-            let termo = |t: &String| (!t.starts_with("re:")).then(|| t.trim_end_matches('!').to_string());
+            let termo = |t: &String| (!t.starts_with("re:")).then(|| {
+                t.split('|').next().unwrap_or_default().trim().trim_end_matches('!').to_string()
+            });
             let mut partes: Vec<String> = self.casamento.todos.iter().filter_map(termo).collect();
             partes.extend(self.casamento.algum.iter().filter_map(termo).take(1));
             if partes.is_empty() { self.nome.clone() } else { partes.join(" ") }
         };
-        // Só letras, números e hífen: "/" e "$" quebram a URL de busca.
-        let limpo: String = bruto
-            .chars()
-            .map(|c| if c.is_alphanumeric() || c == '-' { c } else { ' ' })
-            .collect::<String>()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        (!limpo.is_empty()).then(|| limpo.chars().take(100).collect())
+        limpar_busca(&bruto)
     }
+
+    /// Quando o monitor busca pelo título e o título inteiro não acha nada: busca mais curta.
+    /// O filtro do monitor continua o mesmo, só entra mais oferta para filtrar.
+    pub fn busca_reserva(&self) -> Option<String> {
+        let c = &self.casamento;
+        if !self.busca.trim().is_empty() || !c.algum.is_empty() || !c.todos.is_empty() {
+            return None;
+        }
+        let principal = self.termo_de_busca()?;
+        limpar_busca(&busca_curta(&self.nome)?).filter(|b| !b.eq_ignore_ascii_case(&principal))
+    }
+}
+
+/// Só letras, números e hífen: "/" e "$" quebram a URL de busca.
+fn limpar_busca(bruto: &str) -> Option<String> {
+    let limpo: String = bruto
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '-' { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!limpo.is_empty()).then(|| limpo.chars().take(100).collect())
 }
 
 impl Default for MonitorCfg {
@@ -113,7 +133,7 @@ pub enum ErroMonitor {
     SemNome,
     #[error(transparent)]
     Termo(#[from] ErroTermo),
-    #[error("monitor de produto precisa de pelo menos um termo em 'algum' ou 'todos'")]
+    #[error("o título não diz o que procurar: escreva o produto ou preencha as palavras-chave")]
     ProdutoSemTermos,
     #[error("monitor de produto precisa de preço máximo ou desconto mínimo")]
     ProdutoSemCondicao,
@@ -124,6 +144,8 @@ pub enum ErroMonitor {
 pub struct Monitor {
     cfg: MonitorCfg,
     casamento: Casamento,
+    /// Só quando não há termos: a regra vem do título.
+    titulo: Option<RegraTitulo>,
 }
 
 /// Resultado de um monitor que bateu: vira notificação (se não for repetido).
@@ -147,15 +169,16 @@ impl Monitor {
             return Err(ErroMonitor::SemNome);
         }
         let casamento = Casamento::compilar(&cfg.casamento)?;
+        let mut titulo = None;
         if cfg.tipo == TipoMonitor::Produto {
             if casamento.vazio() {
-                return Err(ErroMonitor::ProdutoSemTermos);
+                titulo = Some(RegraTitulo::de(&cfg.nome).ok_or(ErroMonitor::ProdutoSemTermos)?);
             }
             if cfg.preco_max.is_none() && cfg.desconto_min_pct.is_none() {
                 return Err(ErroMonitor::ProdutoSemCondicao);
             }
         }
-        Ok(Monitor { cfg, casamento })
+        Ok(Monitor { cfg, casamento, titulo })
     }
 
     pub fn cfg(&self) -> &MonitorCfg {
@@ -166,9 +189,13 @@ impl Monitor {
         self.cfg.lojas.is_empty() || loja.is_some_and(|l| self.cfg.lojas.contains(&l))
     }
 
+    fn casa(&self, texto: &str) -> bool {
+        self.casamento.casa(texto) && self.titulo.as_ref().is_none_or(|t| t.casa(texto))
+    }
+
     /// Decide, só com o texto e a análise, se este monitor dispara. Sem preço = silêncio.
     pub fn avaliar(&self, texto: &str, a: &Analise) -> Option<Disparo> {
-        if !self.cfg.ativo || !self.loja_aceita(a.loja) || !self.casamento.casa(texto) {
+        if !self.cfg.ativo || !self.loja_aceita(a.loja) || !self.casa(texto) {
             return None;
         }
         match self.cfg.tipo {
@@ -379,6 +406,31 @@ mod testes {
             ..base
         };
         assert!(matches!(Monitor::novo(regex_ruim), Err(ErroMonitor::Termo(_))));
+    }
+
+    #[test]
+    fn so_com_o_titulo_acha_o_produto_certo() {
+        let cfg = MonitorCfg {
+            id: 4,
+            nome: "Samsung WindFree Pro Energy 9000".into(),
+            casamento: CasamentoCfg { nenhum: s(&["usad"]), ..Default::default() },
+            preco_max: Some(Centavos::de_reais(2299)),
+            ..Default::default()
+        };
+        let m = Monitor::novo(cfg.clone()).unwrap();
+        assert!(avaliar(&m, "Ar Condicionado Samsung WindFree Pro Energy 9000 BTU\nR$ 2.199").is_some());
+        assert!(avaliar(&m, "Ar Condicionado Samsung WindFree Pro Energy 9000 BTU usado\nR$ 1.199").is_none());
+        assert!(avaliar(&m, "Smartwatch Samsung Galaxy Watch8 44mm Branco\nR$ 869").is_none());
+        assert_eq!(cfg.termo_de_busca().as_deref(), Some("Samsung WindFree Pro Energy 9000"));
+        assert_eq!(cfg.busca_reserva().as_deref(), Some("Samsung WindFree 9000"));
+        // com termos ou busca própria não há reserva; das alternativas vai a primeira
+        let com_termos = MonitorCfg {
+            casamento: CasamentoCfg { todos: s(&["samsung", "windfree|wind free", "9000|9.000"]), ..Default::default() },
+            ..cfg.clone()
+        };
+        assert_eq!(com_termos.termo_de_busca().as_deref(), Some("samsung windfree 9000"));
+        assert_eq!(com_termos.busca_reserva(), None);
+        assert_eq!(MonitorCfg { busca: "split samsung".into(), ..cfg }.busca_reserva(), None);
     }
 
     #[test]

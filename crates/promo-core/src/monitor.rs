@@ -4,6 +4,7 @@ use crate::analise::Analise;
 use crate::cupom::{DetalheCodigo, chave_de_codigos};
 use crate::dinheiro::Centavos;
 use crate::loja::Loja;
+use crate::termometro::{Nivel, Termometro};
 use crate::termos::{Casamento, CasamentoCfg, ErroTermo};
 use crate::texto::titulo_dedup;
 use crate::titulo::{RegraTitulo, busca_curta};
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum TipoMonitor {
-    /// Um produto (ou família de produtos) com preço-alvo e/ou desconto mínimo.
+    /// Um produto (ou família de produtos) com preço máximo e/ou desconto mínimo.
     #[default]
     Produto,
     /// Cupons de certas lojas/assuntos, com valor mínimo.
@@ -32,9 +33,12 @@ pub struct MonitorCfg {
     /// Em monitor de produto, sem "algum" nem "todos" vale o título ([`RegraTitulo`]).
     #[serde(default)]
     pub casamento: CasamentoCfg,
-    /// Avisa quando o preço efetivo for até este valor.
+    /// Avisa quando o preço efetivo for até este valor. Com termômetro, é o preço normal.
     #[serde(default)]
     pub preco_max: Option<Centavos>,
+    /// Classifica o alerta (pelando, quente, morno, frio); não muda o que avisa.
+    #[serde(default)]
+    pub termometro: Option<Termometro>,
     /// Avisa quando o desconto anunciado (De/Por) for pelo menos isto.
     #[serde(default)]
     pub desconto_min_pct: Option<u8>,
@@ -115,6 +119,7 @@ impl Default for MonitorCfg {
             ativo: true,
             casamento: CasamentoCfg::default(),
             preco_max: None,
+            termometro: None,
             desconto_min_pct: None,
             cupom_min_reais: None,
             cupom_min_pct: None,
@@ -137,6 +142,8 @@ pub enum ErroMonitor {
     ProdutoSemTermos,
     #[error("monitor de produto precisa de preço máximo ou desconto mínimo")]
     ProdutoSemCondicao,
+    #[error("termômetro: os valores precisam subir de pelando para quente, morno e preço normal")]
+    TermometroIncoerente,
 }
 
 /// Monitor validado (termos compilados). Só se constrói por [`Monitor::novo`].
@@ -156,6 +163,8 @@ pub struct Disparo {
     pub chave: String,
     /// Preço efetivo (produto) usado para só realertar se cair.
     pub preco: Option<Centavos>,
+    /// Só em monitor de produto com termômetro.
+    pub nivel: Option<Nivel>,
     pub titulo: String,
     pub motivo: String,
     pub loja: Option<Loja>,
@@ -176,6 +185,11 @@ impl Monitor {
             }
             if cfg.preco_max.is_none() && cfg.desconto_min_pct.is_none() {
                 return Err(ErroMonitor::ProdutoSemCondicao);
+            }
+            if let Some(t) = &cfg.termometro
+                && !cfg.preco_max.is_some_and(|normal| t.coerente(normal))
+            {
+                return Err(ErroMonitor::TermometroIncoerente);
             }
         }
         Ok(Monitor { cfg, casamento, titulo })
@@ -208,11 +222,17 @@ impl Monitor {
         let vitrine = a.precos.preco?;
         let (efetivo, com_cupom) = preco_com_cupom(vitrine, a);
         let mut motivos = Vec::new();
+        let mut nivel = None;
         if let Some(max) = self.cfg.preco_max {
             if efetivo > max {
                 return None;
             }
-            motivos.push(format!("{efetivo} ≤ alvo {max}"));
+            nivel = self.cfg.termometro.map(|t| t.nivel(efetivo));
+            motivos.push(match (nivel, (max.0 - efetivo.0) * 100 / max.0.max(1)) {
+                (None, _) => format!("{efetivo} ≤ máximo {max}"),
+                (Some(_), 0) => format!("no preço normal ({max})"),
+                (Some(_), p) => format!("{p}% abaixo do normal ({max})"),
+            });
         }
         if let Some(min) = self.cfg.desconto_min_pct {
             let d = a.precos.desconto_pct()?;
@@ -234,6 +254,7 @@ impl Monitor {
             monitor_id: self.cfg.id,
             chave: format!("produto:{item}"),
             preco: Some(efetivo),
+            nivel,
             titulo: a.titulo.clone(),
             motivo: motivos.join("; "),
             loja: a.loja,
@@ -273,6 +294,7 @@ impl Monitor {
                 monitor_id: self.cfg.id,
                 chave: c.chave(a.loja.map(Loja::slug)),
                 preco: None,
+                nivel: None,
                 titulo: a.titulo.clone(),
                 motivo: motivo.join(" · "),
                 loja: a.loja,
@@ -321,6 +343,7 @@ impl Monitor {
             monitor_id: self.cfg.id,
             chave: chave_de_codigos(codigos.iter().copied()),
             preco: None,
+            nivel: None,
             titulo,
             motivo: motivo.join(" · "),
             loja: a.loja,
@@ -437,7 +460,32 @@ mod testes {
     fn produto_abaixo_do_alvo_dispara() {
         let d = avaliar(&barra(), "Barra de Porta Domyos 65-95cm\nDe R$ 299,99 por R$ 229,90").unwrap();
         assert_eq!(d.preco, Some(Centavos(22990)));
-        assert!(d.motivo.contains("R$ 229,90 ≤ alvo R$ 240,00"), "{}", d.motivo);
+        assert!(d.motivo.contains("R$ 229,90 ≤ máximo R$ 240,00"), "{}", d.motivo);
+    }
+
+    #[test]
+    fn termometro_classifica_ate_o_preco_normal() {
+        let com = |t: Option<Termometro>, normal: Option<i64>| {
+            Monitor::novo(MonitorCfg { preco_max: normal.map(Centavos::de_reais), termometro: t, ..barra().cfg().clone() })
+        };
+        let r = Centavos::de_reais;
+        let t = Termometro { pelando: r(220), quente: r(250), morno: r(280) };
+        let m = com(Some(t), Some(300)).unwrap();
+        let ver = |preco: &str| avaliar(&m, &format!("Barra de Porta Domyos por R$ {preco}"));
+        for (preco, nivel) in [("210", Nivel::Pelando), ("249,90", Nivel::Quente), ("279", Nivel::Morno), ("300", Nivel::Frio)] {
+            assert_eq!(ver(preco).unwrap().nivel, Some(nivel), "{preco}");
+        }
+        assert_eq!(ver("210").unwrap().motivo, "30% abaixo do normal (R$ 300,00)");
+        assert_eq!(ver("300").unwrap().motivo, "no preço normal (R$ 300,00)");
+        // "metade do dobro": desconto grande no anúncio, mas acima do normal = silêncio
+        assert!(avaliar(&m, "Barra de Porta Domyos De R$ 700 por R$ 350").is_none());
+        // o cupom do post conta para o nível
+        let d = avaliar(&m, "Barra de Porta Domyos R$ 260\nUse o cupom BARRA50: R$ 50 OFF").unwrap();
+        assert_eq!(d.nivel, Some(Nivel::Pelando));
+        assert_eq!(com(Some(t), Some(270)).unwrap_err(), ErroMonitor::TermometroIncoerente);
+        // sem o preço normal não há teto, mesmo com desconto mínimo
+        let sem_teto = MonitorCfg { preco_max: None, desconto_min_pct: Some(10), ..m.cfg().clone() };
+        assert_eq!(Monitor::novo(sem_teto).unwrap_err(), ErroMonitor::TermometroIncoerente);
     }
 
     #[test]

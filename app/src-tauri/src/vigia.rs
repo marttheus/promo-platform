@@ -183,7 +183,9 @@ fn rodada(app: &AppHandle, st: &Mutex<Status>, store: &Store, clientes: &Cliente
         }
     }
 
-    let novos: Vec<&Achado> = rels.iter().flat_map(|r| r.alertas_novos()).collect();
+    let mut novos: Vec<&Achado> = rels.iter().flat_map(|r| r.alertas_novos()).collect();
+    // O pop-up só mostra os primeiros: os mais quentes na frente (cupom vale como quente).
+    novos.sort_by_key(|a| a.disparo.nivel.unwrap_or(promo_core::Nivel::Quente));
     if !novos.is_empty() {
         popup::mostrar(app, novos.iter().map(|a| popup::item_de(a, agora)).collect());
         if let Some(s) = som(store) {

@@ -6,7 +6,7 @@ use crate::atualizacao;
 use crate::popup;
 use crate::vigia::{self, Ordem, Status};
 use chrono::{DateTime, Utc};
-use promo_core::{Centavos, Loja, MonitorCfg, TipoMonitor, termos::CasamentoCfg};
+use promo_core::{Centavos, Loja, MonitorCfg, Nivel, Termometro, TipoMonitor, termos::CasamentoCfg};
 use promo_fontes::Canal;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
@@ -43,6 +43,13 @@ pub struct MonitorForm {
     pub nenhum: String,
     #[serde(default)]
     pub preco_max: String,
+    /// Termômetro: os três juntos ou nenhum.
+    #[serde(default)]
+    pub pelando: String,
+    #[serde(default)]
+    pub quente: String,
+    #[serde(default)]
+    pub morno: String,
     pub desconto_min_pct: Option<u8>,
     #[serde(default)]
     pub cupom_min_reais: String,
@@ -86,7 +93,16 @@ fn pct(v: Option<u8>, campo: &str) -> R<Option<u8>> {
 }
 
 impl MonitorForm {
+    fn termometro(&self) -> R<Option<Termometro>> {
+        match (reais(&self.pelando, "Pelando")?, reais(&self.quente, "Quente")?, reais(&self.morno, "Morno")?) {
+            (None, None, None) => Ok(None),
+            (Some(pelando), Some(quente), Some(morno)) => Ok(Some(Termometro { pelando, quente, morno })),
+            _ => Err("Termômetro: preencha pelando, quente e morno, ou deixe os três vazios".into()),
+        }
+    }
+
     pub fn para_cfg(self) -> R<MonitorCfg> {
+        let termometro = self.termometro()?;
         Ok(MonitorCfg {
             id: self.id,
             nome: self.nome.trim().to_string(),
@@ -97,7 +113,8 @@ impl MonitorForm {
                 todos: termos(&self.todos),
                 nenhum: termos(&self.nenhum),
             },
-            preco_max: reais(&self.preco_max, "Preço máximo")?,
+            preco_max: reais(&self.preco_max, "Preço normal")?,
+            termometro,
             desconto_min_pct: pct(self.desconto_min_pct, "Desconto mínimo")?,
             cupom_min_reais: reais(&self.cupom_min_reais, "Cupom mínimo")?,
             cupom_min_pct: pct(self.cupom_min_pct, "Cupom mínimo em %")?,
@@ -177,7 +194,7 @@ impl From<promo_store::PesquisaSalva> for PesquisaView {
 }
 
 /// Roda o Claude Code fora da thread da janela (leva minutos) e grava a pesquisa.
-/// Não mexe no monitor: quem decide usar o alvo é o usuário.
+/// Não mexe no monitor: quem decide usar os preços é o usuário.
 #[tauri::command]
 pub async fn pesquisar_preco(
     app: AppHandle,
@@ -326,6 +343,7 @@ pub struct AlertaView {
     monitor_id: i64,
     titulo: String,
     preco: Option<Centavos>,
+    nivel: Option<Nivel>,
     motivo: String,
     loja: Option<String>,
     link: String,
@@ -350,6 +368,7 @@ pub fn alertas(estado: State<Estado>, limite: Option<usize>) -> R<Vec<AlertaView
             monitor_id: a.monitor_id,
             titulo: a.titulo,
             preco: a.preco,
+            nivel: a.nivel,
             motivo: a.motivo,
             loja: a.loja.map(|s| Loja::de_slug(&s).map_or(s, |l| l.nome().to_string())),
             link: a.link,
@@ -476,7 +495,8 @@ pub async fn testar_alerta(app: AppHandle, estado: State<'_, Estado>) -> R<()> {
             id: None,
             titulo: "Alerta de teste: é assim que um alerta aparece".into(),
             preco: Some("R$ 229,90".into()),
-            detalhe: "preço efetivo ≤ R$ 240,00 · Amazon".into(),
+            nivel: Some(Nivel::Pelando),
+            detalhe: "23% abaixo do normal (R$ 299,90) · Amazon".into(),
             link: String::new(),
             condicoes: vec!["cupom BARRA10: 10% OFF · limite R$ 30,00".into(), "só no app".into()],
             aviso: None,
@@ -555,6 +575,9 @@ mod testes {
             todos: "barra".into(),
             nenhum: "usad,, recondicionad".into(),
             preco_max: "R$ 239,90".into(),
+            pelando: String::new(),
+            quente: String::new(),
+            morno: String::new(),
             desconto_min_pct: None,
             cupom_min_reais: String::new(),
             cupom_min_pct: None,
@@ -578,10 +601,19 @@ mod testes {
     }
 
     #[test]
+    fn termometro_do_formulario() {
+        let com = |p: &str, q: &str, m: &str| MonitorForm { pelando: p.into(), quente: q.into(), morno: m.into(), ..form() }.para_cfg();
+        assert_eq!(com("", " ", "").unwrap().termometro, None);
+        let t = com("180", "200,00", "R$ 220").unwrap().termometro.unwrap();
+        assert_eq!((t.pelando, t.quente, t.morno), (Centavos(18000), Centavos(20000), Centavos(22000)));
+        assert!(com("180", "", "220").unwrap_err().contains("os três"));
+    }
+
+    #[test]
     fn recusa_valores_invalidos_na_fronteira() {
         let mut f = form();
         f.preco_max = "barato".into();
-        assert!(f.para_cfg().unwrap_err().contains("Preço máximo"));
+        assert!(f.para_cfg().unwrap_err().contains("Preço normal"));
         let mut f = form();
         f.preco_max = "0".into();
         assert!(f.para_cfg().is_err());

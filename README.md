@@ -2,14 +2,17 @@
 
 App de bandeja para Windows que procura o que você quer em canais **públicos** de promoções do
 Telegram e nas ofertas das lojas (Amazon, Mercado Livre, Magalu, Shopee, KaBuM… via Pelando), e
-mostra um pop-up com som quando aparece no preço que você quer. Tudo roda no seu
+mostra um pop-up com som quando aparece num preço que vale a pena. Tudo roda no seu
 computador: sem conta, sem servidor, sem anúncio.
 
 - **Monitores de produto:** basta o título ("Samsung WindFree Pro Energy 9000"): números e modelo são
   obrigatórios e, das outras palavras, pode faltar 1 a cada 3. Quem quiser controlar usa palavras-chave
   (`16gb|16 gb` grafias da mesma coisa; `game` casa "games"; `tv!` só a palavra inteira; `re:` regex),
-  palavras proibidas (`usad, recondicionad`), preço máximo e/ou desconto mínimo, lojas aceitas.
+  palavras proibidas (`usad, recondicionad`), termômetro de preço e/ou desconto mínimo, lojas aceitas.
   O preço considera o cupom do próprio post (mínimo e teto respeitados).
+- **Termômetro de preço:** cada alerta diz se a oferta está **pelando**, **quente**, **morna** ou **fria**
+  (preço normal). Todas as faixas avisam; acima do preço normal, silêncio, por maior que seja o desconto
+  anunciado ("metade do dobro"). As faixas são por monitor: a IA preenche ou você digita.
 - **Monitores de cupom:** valor mínimo em R$ ou %, por loja; cupons com horário marcado.
 - **Condições dos cupons:** cada código vem com valor, mínimo, limite e categoria da própria linha
   (num "listão" cada código tem os seus), além de só no app, Prime/Meli+, primeira compra, cartão,
@@ -29,10 +32,10 @@ computador: sem conta, sem servidor, sem anúncio.
   Promobit proíbem robôs na busca, e Amazon/Mercado Livre/Magalu só liberam por API de parceiro.
 - **Silêncio quando nada bate.** Nada é comprado, postado ou enviado em seu nome. Sem nenhum
   monitor ativo, o app não lê canal nem faz busca.
-- **Pesquisa de preço-alvo e palavras-chave com IA (opcional):** com o [Claude Code](https://docs.anthropic.com/en/docs/claude-code/setup)
-  instalado e uma assinatura do Claude (Pro ou Max), o app pesquisa o histórico de preço na web e sugere
-  um alvo com as fontes, mais as palavras que o anúncio precisa ou não pode ter, conferidas com títulos
-  de anúncios encontrados. Sem isso, tudo o mais funciona e você digita o alvo.
+- **Pesquisa de preços e palavras-chave com IA (opcional):** com o [Claude Code](https://docs.anthropic.com/en/docs/claude-code/setup)
+  instalado e uma assinatura do Claude (Pro ou Max), o app pesquisa o histórico de preço na web e
+  preenche o preço normal e o termômetro, com as fontes, mais as palavras que o anúncio precisa ou não pode ter, conferidas com títulos
+  de anúncios encontrados. Sem isso, tudo o mais funciona e você digita os preços.
 
 ## Instalar
 
@@ -58,7 +61,7 @@ só roda se a assinatura bater com a chave pública embutida no app.
 
 Cada pesquisa usa o Sonnet 5.6, com o Haiku 5.5 para ler as páginas, só busca e leitura (sem acesso a
 arquivos ou comandos), com teto de US$ 2 por pesquisa na estimativa do Claude Code (que pode vir acima do real). A resposta só é aceita com fontes com link e
-valores coerentes; o alvo só vai para o monitor quando você clica em usar.
+valores coerentes, e "pelando" nunca fica abaixo do menor preço já visto; os preços só vão para o monitor quando você clica em usar.
 
 ## Privacidade
 

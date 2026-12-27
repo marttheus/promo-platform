@@ -1,7 +1,8 @@
-//! Pesquisa de preço-alvo feita pela IA. A resposta da IA é dado não confiável:
+//! Pesquisa de preço (normal e termômetro) feita pela IA. A resposta da IA é dado não confiável:
 //! entra como [`PesquisaBruta`] e só vira [`PesquisaPreco`] depois de validada aqui.
 
 use crate::dinheiro::Centavos;
+use crate::termometro::Termometro;
 use crate::termos::{Casamento, CasamentoCfg, Termo};
 use crate::texto::para_busca;
 use serde::{Deserialize, Serialize};
@@ -44,7 +45,12 @@ pub struct TermosSugeridos {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PesquisaPreco {
     pub produto: String,
-    pub preco_alvo: Centavos,
+    /// Até quanto avisar: o preço normal. Em pesquisas antigas era o "preço-alvo".
+    #[serde(alias = "preco_alvo")]
+    pub preco_max: Centavos,
+    /// `None` só em pesquisas antigas.
+    #[serde(default)]
+    pub termometro: Option<Termometro>,
     pub menor_visto: Option<Centavos>,
     pub preco_tipico: Option<Centavos>,
     pub confianca: Confianca,
@@ -59,9 +65,10 @@ pub struct PesquisaPreco {
 #[derive(Debug, Clone, Deserialize)]
 pub struct PesquisaBruta {
     pub produto: String,
-    pub preco_alvo: f64,
     pub menor_preco_visto: Option<f64>,
-    pub preco_tipico: Option<f64>,
+    pub preco_tipico: f64,
+    #[serde(default)]
+    pub termometro: Option<TermometroBruto>,
     pub confianca: Confianca,
     pub justificativa: String,
     #[serde(default)]
@@ -76,6 +83,13 @@ pub struct PesquisaBruta {
     pub titulos_exemplo: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct TermometroBruto {
+    pub pelando: f64,
+    pub quente: f64,
+    pub morno: f64,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct FonteBruta {
     pub url: String,
@@ -87,9 +101,9 @@ pub struct FonteBruta {
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum ErroPesquisa {
-    #[error("preço-alvo inválido: {0}")]
+    #[error("preço inválido: {0}")]
     PrecoInvalido(String),
-    #[error("a IA não citou nenhuma fonte com link: sem fonte, o alvo não é gravado")]
+    #[error("a IA não citou nenhuma fonte com link: sem fonte, a pesquisa não é gravada")]
     SemFonte,
     #[error("valores incoerentes: {0}")]
     Incoerente(String),
@@ -169,8 +183,38 @@ fn conferir_termos(
     (titulos.len() < 2 || titulos.iter().any(|t| regra.casa(t))).then_some(termos)
 }
 
+/// Confere as faixas da IA; se não prestam, calcula pelo menor preço visto e o normal.
+/// "Pelando" nunca fica abaixo do menor preço que já aconteceu: seria um nível impossível.
+/// Devolve também a ressalva a mostrar, se mexeu em algo.
+fn conferir_termometro(
+    bruto: Option<TermometroBruto>,
+    menor: Option<Centavos>,
+    normal: Centavos,
+) -> (Termometro, Option<&'static str>) {
+    // Preço que quase não varia: pelando exige ao menos 10% de queda, senão tudo seria pelando.
+    let teto_piso = Centavos(normal.0 * 90 / 100);
+    let piso = menor.map(|m| m.min(teto_piso));
+    let da_ia = bruto.and_then(|b| {
+        let v = |x| Centavos::de_f64(x);
+        Some(Termometro { pelando: v(b.pelando)?, quente: v(b.quente)?, morno: v(b.morno)? })
+    });
+    if let Some(t) = da_ia.filter(|t| t.coerente(normal)) {
+        match piso {
+            Some(p) if t.pelando < p => {
+                let subido = Termometro { pelando: p, ..t };
+                if subido.coerente(normal) {
+                    return (subido, Some("pelando subiu para o menor preço já visto"));
+                }
+            }
+            _ => return (t, None),
+        }
+    }
+    let piso = piso.unwrap_or(Centavos(normal.0 * 75 / 100));
+    (Termometro::entre(piso, normal), Some("faixas do termômetro calculadas pelo app"))
+}
+
 impl PesquisaBruta {
-    /// Fronteira: valores em centavos, fontes só com link http(s), alvo coerente.
+    /// Fronteira: valores em centavos, fontes só com link http(s), termômetro coerente.
     /// Número sem fonte não passa: o "menor visto" tem de aparecer numa fonte, senão
     /// vira o menor preço com fonte; e sem duas fontes com preço a confiança não é alta.
     pub fn validar(self) -> Result<PesquisaPreco, ErroPesquisa> {
@@ -180,9 +224,8 @@ impl PesquisaBruta {
             &self.titulos_exemplo,
             &self.produto,
         );
-        let preco_alvo = reais(self.preco_alvo, "preco_alvo")?;
         let menor_ia = self.menor_preco_visto.map(|v| reais(v, "menor_preco_visto")).transpose()?;
-        let preco_tipico = self.preco_tipico.map(|v| reais(v, "preco_tipico")).transpose()?;
+        let preco_tipico = reais(self.preco_tipico, "preco_tipico")?;
 
         let fontes: Vec<Fonte> = self
             .fontes
@@ -219,22 +262,13 @@ impl PesquisaBruta {
             ressalvas.push("confiança reduzida: menos de duas fontes com preço".into());
         }
 
-        if let (Some(m), Some(t)) = (menor_visto, preco_tipico)
-            && m > t
-        {
-            return Err(ErroPesquisa::Incoerente(format!("menor visto {m} acima do típico {t}")));
-        }
-        if let Some(t) = preco_tipico
-            && preco_alvo > t
-        {
-            return Err(ErroPesquisa::Incoerente(format!("alvo {preco_alvo} acima do preço típico {t}")));
-        }
-        // Alvo muito abaixo do menor preço já visto não vai acontecer: provavelmente erro de leitura.
         if let Some(m) = menor_visto
-            && preco_alvo.0 * 2 < m.0
+            && m > preco_tipico
         {
-            return Err(ErroPesquisa::Incoerente(format!("alvo {preco_alvo} menos da metade do menor visto {m}")));
+            return Err(ErroPesquisa::Incoerente(format!("menor visto {m} acima do preço normal {preco_tipico}")));
         }
+        let (termometro, ressalva) = conferir_termometro(self.termometro, menor_visto, preco_tipico);
+        ressalvas.extend(ressalva.map(String::from));
 
         let mut justificativa = limpar(&self.justificativa, 1500);
         if !ressalvas.is_empty() {
@@ -242,9 +276,10 @@ impl PesquisaBruta {
         }
         Ok(PesquisaPreco {
             produto: limpar(&self.produto, 200),
-            preco_alvo,
+            preco_max: preco_tipico,
+            termometro: Some(termometro),
             menor_visto,
-            preco_tipico,
+            preco_tipico: Some(preco_tipico),
             confianca,
             justificativa,
             fontes,
@@ -259,8 +294,8 @@ mod testes {
 
     fn bruta() -> PesquisaBruta {
         serde_json::from_str(
-            r#"{"produto":"Barra de porta Domyos","preco_alvo":229.9,"menor_preco_visto":219.99,
-                "preco_tipico":299,"confianca":"media","justificativa":"Mínimo de R$ 219,99 em out/2026.",
+            r#"{"produto":"Barra de porta Domyos","menor_preco_visto":219.99,"preco_tipico":299,
+                "termometro":{"pelando":229.9,"quente":255,"morno":280},"confianca":"media","justificativa":"Mínimo de R$ 219,99 em out/2026.",
                 "fontes":[{"url":"https://www.zoom.com.br/x","descricao":"histórico Zoom","preco":219.99,"quando":"out/2026"},
                           {"url":"javascript:alert(1)","descricao":"lixo"},
                           {"url":"https://pelando.com.br/d/1","descricao":"oferta","preco":0.5}]}"#,
@@ -268,10 +303,42 @@ mod testes {
         .unwrap()
     }
 
+    fn faixas(pelando: i64, quente: i64, morno: i64) -> Termometro {
+        Termometro { pelando: Centavos(pelando), quente: Centavos(quente), morno: Centavos(morno) }
+    }
+
+    #[test]
+    fn termometro_da_ia_e_corrigido() {
+        let normal = Centavos(30000);
+        let menor = Some(Centavos(21000));
+        let ia = |p, q, m| Some(TermometroBruto { pelando: p, quente: q, morno: m });
+        let t = |b, menor| conferir_termometro(b, menor, normal).0;
+        // pelando abaixo do menor já visto sobe até ele
+        assert_eq!(t(ia(150.0, 240.0, 280.0), menor), faixas(21000, 24000, 28000));
+        // faixas impossíveis, fora de ordem, acima do normal, NaN ou ausentes: calculadas
+        for b in [ia(150.0, 200.0, 280.0), ia(250.0, 240.0, 280.0), ia(220.0, 240.0, 310.0), ia(f64::NAN, 240.0, 280.0), None] {
+            assert_eq!(t(b, menor), faixas(21000, 24000, 27000), "{b:?}");
+        }
+        assert_eq!(t(None, None), faixas(22500, 25000, 27500));
+        // preço que nunca caiu: o normal continua frio
+        assert_eq!(t(None, Some(normal)), faixas(27000, 28000, 29000));
+    }
+
+    #[test]
+    fn pesquisa_antiga_gravada_ainda_abre() {
+        let p: PesquisaPreco = serde_json::from_str(
+            r#"{"produto":"x","preco_alvo":22990,"menor_visto":null,"preco_tipico":null,"confianca":"baixa","justificativa":"","fontes":[]}"#,
+        )
+        .unwrap();
+        assert_eq!((p.preco_max, p.termometro), (Centavos(22990), None));
+    }
+
     #[test]
     fn valida_e_converte_para_centavos() {
         let p = bruta().validar().unwrap();
-        assert_eq!(p.preco_alvo, Centavos(22990));
+        assert_eq!(p.preco_max, Centavos(29900));
+        assert_eq!(p.termometro, Some(faixas(22990, 25500, 28000)));
+        assert!(!p.justificativa.contains("[verificação"));
         assert_eq!(p.menor_visto, Some(Centavos(21999)));
         assert_eq!(p.preco_tipico, Some(Centavos(29900)));
         assert_eq!(p.confianca, Confianca::Media);
@@ -315,17 +382,10 @@ mod testes {
     #[test]
     fn recusa_incoerencias() {
         let mut b = bruta();
-        b.preco_alvo = 350.0;
-        assert!(matches!(b.validar(), Err(ErroPesquisa::Incoerente(_))));
-        let mut b = bruta();
-        b.preco_alvo = 90.0;
-        assert!(matches!(b.validar(), Err(ErroPesquisa::Incoerente(_))));
-        let mut b = bruta();
-        b.preco_alvo = f64::NAN;
+        b.preco_tipico = f64::NAN;
         assert!(matches!(b.validar(), Err(ErroPesquisa::PrecoInvalido(_))));
         let mut b = bruta();
-        b.preco_tipico = Some(200.0); // menor visto (219,99, com fonte) acima do típico
-        b.preco_alvo = 199.0;
+        b.preco_tipico = 200.0; // menor visto (219,99, com fonte) acima do normal
         assert!(matches!(b.validar(), Err(ErroPesquisa::Incoerente(_))));
     }
 
@@ -333,9 +393,8 @@ mod testes {
     fn menor_visto_sem_fonte_vira_o_menor_com_fonte() {
         // Caso real (2026-12-04): a IA citou R$ 256,49 "dos resultados de busca", sem link.
         let mut b = bruta();
-        b.preco_alvo = 254.99;
         b.menor_preco_visto = Some(256.49);
-        b.preco_tipico = Some(299.99);
+        b.preco_tipico = 299.99;
         b.confianca = Confianca::Alta;
         let p = b.validar().unwrap();
         assert_eq!(p.menor_visto, Some(Centavos(21999)));

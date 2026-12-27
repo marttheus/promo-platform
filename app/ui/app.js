@@ -38,6 +38,8 @@ function relativo(iso) {
 let avisoTimer;
 function aviso(msg, erro = false) {
   const a = $("#aviso");
+  // Com um diálogo modal aberto, só o que está dentro dele aparece na frente.
+  (document.querySelector("dialog[open]") ?? document.body).append(a);
   a.textContent = msg;
   a.classList.toggle("erro", erro);
   a.hidden = false;
@@ -148,6 +150,16 @@ function listaCondicoes(condicoes) {
   return el("ul", { class: "condicoes" }, condicoes.map((c) => el("li", { text: c })));
 }
 
+const nomeNivel = { pelando: "Pelando", quente: "Quente", morno: "Morno", frio: "Frio" };
+const chipNivel = (n) => (n ? el("span", { class: `nivel ${n}`, text: nomeNivel[n] }) : null);
+
+// Faixas em linha: "Pelando até R$ 1 · Quente até R$ 2 ..."
+function linhaTermometro(t, normal) {
+  if (!t) return null;
+  const valores = { ...t, frio: normal };
+  return el("div", { class: "termometro" }, Object.keys(nomeNivel).map((n) => el("span", {}, chipNivel(n), ` até ${reais(valores[n])}`)));
+}
+
 function itemAlerta(a) {
   const post = linkDoPost(a.origem);
   return el(
@@ -156,7 +168,7 @@ function itemAlerta(a) {
     el(
       "div",
       {},
-      el("div", { class: "titulo", text: a.titulo }),
+      el("div", { class: "titulo" }, chipNivel(a.nivel), a.nivel ? " " : null, a.titulo),
       el("div", { class: "meta", text: a.motivo }),
       a.recuperado
         ? el("div", {
@@ -220,7 +232,7 @@ function descreverMonitor(m) {
   if (m.tipo === "produto" && !c.algum.length && !c.todos.length) partes.push("procura pelo título");
   if (c.nenhum.length) partes.push(`sem: ${c.nenhum.join(", ")}`);
   if (m.tipo === "produto") {
-    if (m.preco_max != null) partes.push(`até ${reais(m.preco_max)}`);
+    if (m.preco_max != null && !m.termometro) partes.push(`até ${reais(m.preco_max)}`);
     if (m.desconto_min_pct != null) partes.push(`desconto ≥ ${m.desconto_min_pct}%`);
   } else {
     if (m.cupom_min_reais != null) partes.push(`cupom ≥ ${reais(m.cupom_min_reais)}`);
@@ -254,7 +266,11 @@ async function carregarMonitores() {
           el("div", { class: "meta", text: descreverMonitor(m) }),
           m.nota ? el("div", { class: "meta", text: m.nota }) : null,
           buscaPorMonitor.has(m.id) ? el("div", { class: "meta", text: `busca nas lojas: “${buscaPorMonitor.get(m.id)}”` }) : null,
-          origemAlvo(m)
+          linhaTermometro(m.termometro, m.preco_max),
+          m.tipo === "produto" && !m.termometro
+            ? el("div", { class: "meta", text: "sem termômetro: clique em Editar para pesquisar com IA ou preencher as faixas" })
+            : null,
+          origemPreco(m)
         ),
         el(
           "div",
@@ -282,10 +298,13 @@ async function carregarMonitores() {
   $("#vazio-monitores").hidden = lista.length > 0;
 }
 
-function origemAlvo(m) {
+const FAIXAS = ["pelando", "quente", "morno"];
+const mesmosPrecos = (p, precoMax, t) => p.preco_max === precoMax && FAIXAS.every((n) => (p.termometro?.[n] ?? null) === (t?.[n] ?? null));
+
+function origemPreco(m) {
   const p = pesquisaAplicada.get(m.id);
-  if (!p || p.preco_alvo !== m.preco_max) return null;
-  return el("div", { class: "meta", text: `alvo pesquisado pela IA em ${hora(p.criado_em)} · confiança ${nomeConfianca[p.confianca]} · ${p.fontes.length} fonte(s)` });
+  if (!p || !mesmosPrecos(p, m.preco_max, m.termometro)) return null;
+  return el("div", { class: "meta", text: `preço pesquisado pela IA em ${hora(p.criado_em)} · confiança ${nomeConfianca[p.confianca]} · ${p.fontes.length} fonte(s)` });
 }
 
 const nomeConfianca = { baixa: "baixa", media: "média", alta: "alta" };
@@ -328,6 +347,7 @@ function abrirMonitor(m) {
   f.todos.value = m?.casamento.todos.join(", ") ?? "";
   f.nenhum.value = m?.casamento.nenhum.join(", ") ?? "";
   f.preco_max.value = reaisCampo(m?.preco_max);
+  for (const n of FAIXAS) f[n].value = reaisCampo(m?.termometro?.[n]);
   f.desconto_min_pct.value = m?.desconto_min_pct ?? "";
   f.cupom_min_reais.value = reaisCampo(m?.cupom_min_reais);
   f.cupom_min_pct.value = m?.cupom_min_pct ?? "";
@@ -362,6 +382,7 @@ formM.addEventListener("submit", async (ev) => {
     todos: f.todos.value,
     nenhum: f.nenhum.value,
     preco_max: cupom ? "" : f.preco_max.value,
+    ...Object.fromEntries(FAIXAS.map((n) => [n, cupom ? "" : f[n].value])),
     desconto_min_pct: cupom ? null : numOuNull(f.desconto_min_pct.value),
     cupom_min_reais: cupom ? f.cupom_min_reais.value : "",
     cupom_min_pct: cupom ? numOuNull(f.cupom_min_pct.value) : null,
@@ -373,7 +394,8 @@ formM.addEventListener("submit", async (ev) => {
   };
   try {
     const id = await invoke("salvar_monitor", { form });
-    if (pesquisaUsada && Centavos(f.preco_max.value) === pesquisaUsada.preco_alvo) {
+    const digitado = Object.fromEntries(FAIXAS.map((n) => [n, Centavos(f[n].value)]));
+    if (!cupom && pesquisaUsada && mesmosPrecos(pesquisaUsada, Centavos(f.preco_max.value), digitado)) {
       await invoke("aplicar_pesquisa", { pesquisaId: pesquisaUsada.id, monitorId: id });
     }
     dlg.close();
@@ -420,7 +442,7 @@ formM.elements.buscar_lojas.addEventListener("change", atualizarPrevia);
 let pesquisaUsada = null;
 let pesquisando = false;
 
-// Só para comparar com o alvo da pesquisa; a validação de verdade é no Rust.
+// Só para comparar com os preços da pesquisa; a validação de verdade é no Rust.
 function Centavos(txt) {
   const t = txt.replace(/R\$|\s/g, "").replace(/\./g, "").replace(",", ".");
   const n = Number(t);
@@ -449,7 +471,8 @@ function somarProibidas(novas) {
 
 function usarPesquisa(p, comPalavras) {
   const f = formM.elements;
-  f.preco_max.value = reaisCampo(p.preco_alvo);
+  f.preco_max.value = reaisCampo(p.preco_max);
+  for (const n of FAIXAS) f[n].value = reaisCampo(p.termometro?.[n]);
   pesquisaUsada = p;
   if (comPalavras) {
     f.todos.value = p.termos.todos.join(", ");
@@ -460,20 +483,20 @@ function usarPesquisa(p, comPalavras) {
     resumirPalavras();
     atualizarPrevia();
   }
-  aviso("Sugestão preenchida: salve o monitor para gravar");
+  aviso("Sugestão preenchida: clique em Salvar para gravar");
 }
 
 function mostrarPesquisa(p) {
   const caixa = $("#ia-resultado");
   const extra = [
     p.menor_visto != null ? `menor visto ${reais(p.menor_visto)}` : null,
-    p.preco_tipico != null ? `típico ${reais(p.preco_tipico)}` : null,
     `confiança ${nomeConfianca[p.confianca]}`,
     p.custo_usd != null ? `uso estimado: até US$ ${p.custo_usd.toFixed(2)}` : null,
   ].filter(Boolean);
   caixa.replaceChildren(
     el("div", { class: "meta", text: p.produto }),
-    el("div", {}, el("span", { class: "alvo", text: `Alvo sugerido: ${reais(p.preco_alvo)}` })),
+    el("div", { class: "alvo", text: `Preço normal: ${reais(p.preco_max)}` }),
+    linhaTermometro(p.termometro, p.preco_max),
     el("div", { class: "meta", text: extra.join(" · ") }),
     el("div", { text: p.justificativa }),
     p.termos
@@ -495,8 +518,8 @@ function mostrarPesquisa(p) {
       )
     ),
     el("div", { class: "linha-ia" },
-      p.termos ? el("button", { type: "button", text: "Usar preço e palavras-chave", onclick: () => usarPesquisa(p, true) }) : null,
-      el("button", { type: "button", class: p.termos ? "sec" : null, text: `Usar só o preço (${reais(p.preco_alvo)})`, onclick: () => usarPesquisa(p, false) })
+      p.termos ? el("button", { type: "button", text: "Usar preços e palavras-chave", onclick: () => usarPesquisa(p, true) }) : null,
+      el("button", { type: "button", class: p.termos ? "sec" : null, text: "Usar só os preços", onclick: () => usarPesquisa(p, false) })
     )
   );
   caixa.hidden = false;

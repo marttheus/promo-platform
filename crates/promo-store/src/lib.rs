@@ -3,7 +3,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use promo_core::cupom::DetalheCodigo;
-use promo_core::{Centavos, Disparo, Monitor, MonitorCfg, PesquisaPreco, TipoMonitor, monitor::ErroMonitor};
+use promo_core::{Centavos, Disparo, Monitor, MonitorCfg, Nivel, PesquisaPreco, TipoMonitor, monitor::ErroMonitor};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
@@ -26,8 +26,8 @@ pub enum ErroStore {
     PesquisaInexistente(i64),
     #[error("pesquisa #{id} gravada com JSON inválido: {erro}")]
     PesquisaCorrompida { id: i64, erro: String },
-    #[error("preço-alvo só se aplica a monitor de produto")]
-    AlvoEmMonitorDeCupom,
+    #[error("pesquisa de preço só se aplica a monitor de produto")]
+    PesquisaEmMonitorDeCupom,
 }
 
 pub type Resultado<T> = Result<T, ErroStore>;
@@ -96,6 +96,8 @@ const MIGRACOES: &[&str] = &[r#"
         PRIMARY KEY (codigo, oferta)
     );
     CREATE INDEX cupons_visto ON cupons(ultimo_visto);
+"#, r#"
+    ALTER TABLE alertas ADD COLUMN nivel TEXT;
 "#];
 
 /// Cupom que já apareceu em algum post: o que se sabe dele e em quais ofertas foi citado.
@@ -140,6 +142,8 @@ pub struct Alerta {
     pub monitor_id: i64,
     pub chave: String,
     pub preco: Option<Centavos>,
+    /// Termômetro na hora do alerta; `None` em cupom ou monitor sem termômetro.
+    pub nivel: Option<Nivel>,
     pub titulo: String,
     pub motivo: String,
     pub loja: Option<String>,
@@ -154,7 +158,7 @@ pub struct Alerta {
     pub publicado_em: Option<DateTime<Utc>>,
 }
 
-/// Pesquisa de preço-alvo gravada, com de onde veio e se já foi aplicada.
+/// Pesquisa de preço gravada, com de onde veio e se já foi aplicada.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PesquisaSalva {
     pub id: i64,
@@ -292,7 +296,7 @@ impl Store {
 
     // ---------- pesquisas de preço ----------
 
-    /// Grava uma pesquisa já validada (o registro da fonte do alvo). Devolve o id.
+    /// Grava uma pesquisa já validada (o registro das fontes). Devolve o id.
     pub fn registrar_pesquisa(
         &self,
         p: &PesquisaPreco,
@@ -309,7 +313,7 @@ impl Store {
             params![
                 monitor_id,
                 p.produto,
-                p.preco_alvo.0,
+                p.preco_max.0,
                 serde_json::to_string(p).expect("PesquisaPreco serializa"),
                 custo_usd,
                 ts(agora)
@@ -345,18 +349,20 @@ impl Store {
         Ok(out)
     }
 
-    /// Usa o alvo da pesquisa como preço máximo do monitor e liga os dois.
+    /// Usa o preço normal e o termômetro da pesquisa no monitor e liga os dois.
     pub fn aplicar_pesquisa(&self, pesquisa_id: i64, monitor_id: i64, agora: DateTime<Utc>) -> Resultado<MonitorCfg> {
-        let alvo: Option<i64> = self
+        let dados: Option<String> = self
             .con
-            .query_row("SELECT preco_alvo FROM pesquisas_preco WHERE id = ?1", [pesquisa_id], |r| r.get(0))
+            .query_row("SELECT dados FROM pesquisas_preco WHERE id = ?1", [pesquisa_id], |r| r.get(0))
             .optional()?;
-        let alvo = Centavos(alvo.ok_or(ErroStore::PesquisaInexistente(pesquisa_id))?);
+        let p: PesquisaPreco = serde_json::from_str(&dados.ok_or(ErroStore::PesquisaInexistente(pesquisa_id))?)
+            .map_err(|e| ErroStore::PesquisaCorrompida { id: pesquisa_id, erro: e.to_string() })?;
         let mut cfg = self.monitor(monitor_id)?;
         if cfg.tipo != TipoMonitor::Produto {
-            return Err(ErroStore::AlvoEmMonitorDeCupom);
+            return Err(ErroStore::PesquisaEmMonitorDeCupom);
         }
-        cfg.preco_max = Some(alvo);
+        cfg.preco_max = Some(p.preco_max);
+        cfg.termometro = p.termometro;
         self.salvar_monitor(&cfg, agora)?;
         self.con.execute(
             "UPDATE pesquisas_preco SET aplicada = 1, monitor_id = ?1 WHERE id = ?2",
@@ -455,8 +461,8 @@ impl Store {
         let loja = d.loja.map(|l| l.slug().to_string());
         self.con.execute(
             "INSERT INTO alertas (monitor_id, chave, preco, titulo, motivo, loja, link, origem, texto, criado_em,
-                                  condicoes, publicado_em)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                  condicoes, publicado_em, nivel)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 d.monitor_id,
                 d.chave,
@@ -469,7 +475,8 @@ impl Store {
                 ctx.texto,
                 ts(ctx.agora),
                 serde_json::to_string(&d.condicoes).expect("lista serializa"),
-                ctx.publicado_em.map(ts)
+                ctx.publicado_em.map(ts),
+                d.nivel.map(Nivel::slug)
             ],
         )?;
         Ok(Some(Alerta {
@@ -477,6 +484,7 @@ impl Store {
             monitor_id: d.monitor_id,
             chave: d.chave.clone(),
             preco: d.preco,
+            nivel: d.nivel,
             titulo: d.titulo.clone(),
             motivo: d.motivo.clone(),
             loja,
@@ -493,7 +501,7 @@ impl Store {
     pub fn alertas_recentes(&self, limite: usize) -> Resultado<Vec<Alerta>> {
         let mut st = self.con.prepare(
             "SELECT id, monitor_id, chave, preco, titulo, motivo, loja, link, origem, texto, criado_em, visto,
-                    condicoes, publicado_em
+                    condicoes, publicado_em, nivel
              FROM alertas ORDER BY id DESC LIMIT ?1",
         )?;
         let it = st.query_map([limite as i64], |r| {
@@ -512,6 +520,7 @@ impl Store {
                 visto: r.get(11)?,
                 condicoes: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or_default(),
                 publicado_em: ler_ts(r.get(13)?),
+                nivel: r.get::<_, Option<String>>(14)?.and_then(|n| Nivel::de_slug(&n)),
             })
         })?;
         Ok(it.collect::<Result<_, _>>()?)
@@ -688,6 +697,7 @@ mod testes {
             monitor_id: 1,
             chave: chave.into(),
             preco: preco.map(Centavos),
+            nivel: preco.map(|_| Nivel::Quente),
             titulo: "t".into(),
             motivo: "m".into(),
             loja: None,
@@ -761,6 +771,7 @@ mod testes {
         let recentes = s.alertas_recentes(10).unwrap();
         assert_eq!(recentes.len(), 3);
         assert_eq!(recentes[0].chave, "produto:y");
+        assert_eq!(recentes[0].nivel, Some(Nivel::Quente));
         assert_eq!(s.nao_vistos().unwrap(), 3);
         assert!(s.marcar_visto(recentes[0].id).unwrap());
         assert!(!s.marcar_visto(recentes[0].id).unwrap(), "já estava visto");
@@ -799,7 +810,8 @@ mod testes {
     fn pesquisa() -> PesquisaPreco {
         PesquisaPreco {
             produto: "Barra Domyos".into(),
-            preco_alvo: Centavos(22990),
+            preco_max: Centavos(29900),
+            termometro: Some(promo_core::Termometro { pelando: Centavos(22990), quente: Centavos(25500), morno: Centavos(28000) }),
             menor_visto: Some(Centavos(21999)),
             preco_tipico: Some(Centavos(29900)),
             confianca: promo_core::Confianca::Media,
@@ -820,8 +832,9 @@ mod testes {
         let m = s.salvar_monitor(&cfg_barra(), agora()).unwrap();
         let p = s.registrar_pesquisa(&pesquisa(), None, Some(0.2), agora()).unwrap();
         let cfg = s.aplicar_pesquisa(p, m, agora()).unwrap();
-        assert_eq!(cfg.preco_max, Some(Centavos(22990)));
-        assert_eq!(s.monitor(m).unwrap().preco_max, Some(Centavos(22990)));
+        assert_eq!(cfg.preco_max, Some(Centavos(29900)));
+        assert_eq!(cfg.termometro, pesquisa().termometro);
+        assert_eq!(s.monitor(m).unwrap(), cfg);
         let lista = s.pesquisas(Some(m), 10).unwrap();
         assert_eq!(lista.len(), 1);
         assert!(lista[0].aplicada);
@@ -833,12 +846,12 @@ mod testes {
     }
 
     #[test]
-    fn alvo_nao_vai_para_monitor_de_cupom_nem_inexistente() {
+    fn pesquisa_nao_vai_para_monitor_de_cupom_nem_inexistente() {
         let s = Store::em_memoria().unwrap();
         let cupom = MonitorCfg { nome: "Cupons".into(), tipo: TipoMonitor::Cupom, ..Default::default() };
         let m = s.salvar_monitor(&cupom, agora()).unwrap();
         let p = s.registrar_pesquisa(&pesquisa(), None, None, agora()).unwrap();
-        assert!(matches!(s.aplicar_pesquisa(p, m, agora()), Err(ErroStore::AlvoEmMonitorDeCupom)));
+        assert!(matches!(s.aplicar_pesquisa(p, m, agora()), Err(ErroStore::PesquisaEmMonitorDeCupom)));
         assert!(matches!(s.aplicar_pesquisa(p, 99, agora()), Err(ErroStore::MonitorInexistente(99))));
         assert!(matches!(s.aplicar_pesquisa(42, m, agora()), Err(ErroStore::PesquisaInexistente(42))));
         assert!(s.registrar_pesquisa(&pesquisa(), Some(99), None, agora()).is_err());

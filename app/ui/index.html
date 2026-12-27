@@ -110,9 +110,9 @@
 
       <h2 class="sub">Pesquisa de preço com IA <span class="chip">opcional</span></h2>
       <div class="cartao ajustes">
-        <p class="ajuda">Sugere o preço-alvo, com as fontes, e as palavras-chave do monitor, pesquisando na web. Usa o
+        <p class="ajuda">Descobre o preço normal, preenche o termômetro (pelando, quente, morno e frio), com as fontes, e sugere as palavras-chave do monitor, pesquisando na web. Usa o
           Claude Code com uma assinatura do Claude (Pro ou Max). Sem isso, o resto do app funciona normalmente:
-          você digita o preço-alvo.</p>
+          você digita os preços.</p>
         <p id="ia-situacao" class="status-ia">Verificando…</p>
         <div class="linha-ia">
           <button id="ia-instalar" type="button" class="sec" hidden>Como instalar o Claude Code</button>
@@ -126,6 +126,7 @@
 
   <dialog id="dlg-monitor">
     <form id="form-monitor" method="dialog">
+      <div class="dlg-corpo">
       <h2 id="dlg-titulo">Novo monitor</h2>
       <input type="hidden" name="id" value="0">
       <fieldset class="tipo">
@@ -137,15 +138,22 @@
       <p class="ajuda so-produto">Basta o título, com marca, modelo e tamanho. Palavras-chave são opcionais.</p>
       <div class="so-produto ia">
         <div class="linha-ia">
-          <button type="button" class="sec" id="btn-ia">Sugerir preço e palavras-chave com IA</button>
+          <button type="button" class="sec" id="btn-ia">Sugerir preços e palavras-chave com IA</button>
           <span id="ia-estado" class="meta">Usa o Claude Code da sua assinatura; leva alguns minutos.</span>
         </div>
         <div id="ia-resultado" class="cartao ia-resultado" hidden></div>
       </div>
-      <div class="grade so-produto">
-        <label>Preço máximo (R$) <input name="preco_max" inputmode="decimal" placeholder="239,90"></label>
-        <label>Desconto mínimo (%) <input name="desconto_min_pct" type="number" min="1" max="99"></label>
-      </div>
+      <fieldset class="so-produto">
+        <legend>Termômetro de preço (R$)</legend>
+        <div class="grade faixas">
+          <label><span><span class="nivel pelando">Pelando</span> até</span> <input name="pelando" inputmode="decimal" placeholder="219,90"></label>
+          <label><span><span class="nivel quente">Quente</span> até</span> <input name="quente" inputmode="decimal" placeholder="249,90"></label>
+          <label><span><span class="nivel morno">Morno</span> até</span> <input name="morno" inputmode="decimal" placeholder="279,90"></label>
+          <label><span><span class="nivel frio">Frio</span> até (preço normal)</span> <input name="preco_max" inputmode="decimal" placeholder="299,90"></label>
+        </div>
+        <p class="ajuda">Avisa em qualquer faixa e diz qual é. Acima do preço normal, silêncio. Só com o preço normal, avisa sem classificar.</p>
+        <label>Exigir desconto anunciado de pelo menos (%) <input name="desconto_min_pct" type="number" min="1" max="99" placeholder="opcional"></label>
+      </fieldset>
       <details id="palavras">
         <summary>Palavras-chave <span id="palavras-resumo"></span></summary>
         <div class="grade">
@@ -172,8 +180,9 @@
       </fieldset>
       <label>Nota <input name="nota" maxlength="200" placeholder="opcional"></label>
       <label class="check"><input name="ativo" type="checkbox" checked> Ativo</label>
-      <p id="erro-monitor" class="erro" role="alert" hidden></p>
+      </div>
       <div class="rodape">
+        <p id="erro-monitor" class="erro" role="alert" hidden></p>
         <button type="button" class="sec" id="btn-cancelar">Cancelar</button>
         <button type="submit" id="btn-salvar">Salvar</button>
       </div>

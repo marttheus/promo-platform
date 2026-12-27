@@ -9,6 +9,10 @@
   --marca-fundo: #e3f3f1;
   --perigo: #b42318;
   --novo: #fff7e0;
+  --pelando: #c0260f;
+  --quente: #b45309;
+  --morno: #7a6200;
+  --frio: #3b6283;
   --raio: 10px;
   color-scheme: light dark;
 }
@@ -25,6 +29,10 @@
     --marca-fundo: #173230;
     --perigo: #f97066;
     --novo: #2b2717;
+    --pelando: #ff7a66;
+    --quente: #ffa94d;
+    --morno: #e6cf5c;
+    --frio: #8db8dc;
   }
 }
 
@@ -153,24 +161,44 @@ dialog {
   border-radius: 14px;
   background: var(--cartao);
   color: var(--texto);
-  padding: 20px 22px;
+  padding: 0;
+  overflow: hidden;
   width: min(680px, 94vw);
   max-height: 92vh;
 }
 dialog::backdrop { background: rgb(0 0 0 / .35); }
-#form-monitor { display: grid; gap: 12px; }
+/* O conteúdo rola; Salvar e Cancelar ficam sempre à vista. */
+#form-monitor { display: flex; flex-direction: column; max-height: calc(92vh - 2px); }
+.dlg-corpo { display: grid; gap: 12px; padding: 20px 22px; overflow-y: auto; min-height: 0; }
 fieldset { border: 1px solid var(--borda); border-radius: var(--raio); padding: 8px 12px 10px; margin: 0; }
 legend { font-size: 13px; padding: 0 4px; }
 fieldset.tipo { display: flex; gap: 18px; }
 .grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .lojas { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 10px; }
-.rodape { display: flex; justify-content: flex-end; gap: 8px; }
+.rodape {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  padding: 12px 22px; border-top: 1px solid var(--borda);
+}
+.rodape .erro { flex: 1; margin: 0; }
+
+.nivel {
+  display: inline-block; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px;
+  font-size: 12px; font-weight: 600; text-transform: capitalize;
+}
+.nivel.pelando { color: var(--cartao); background: var(--pelando); border-color: var(--pelando); }
+.nivel.quente { color: var(--quente); }
+.nivel.morno { color: var(--morno); }
+.nivel.frio { color: var(--frio); }
+.termometro { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0; font-size: 12.5px; }
+.grade.faixas { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); align-items: end; }
 
 .aviso {
   position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
   background: var(--texto); color: var(--fundo);
   padding: 8px 16px; border-radius: 8px; font-size: 13px;
 }
+/* Dentro do diálogo: logo acima do rodapé, sem cobrir o Salvar. */
+dialog .aviso { bottom: calc(4vh + 72px); box-shadow: 0 4px 16px rgb(0 0 0 / .35); }
 .aviso.erro { background: var(--perigo); color: #fff; }
 
 [hidden] { display: none !important; }

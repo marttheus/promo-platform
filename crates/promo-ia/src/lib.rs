@@ -1,4 +1,4 @@
-//! A parte não determinística: pesquisa de preço-alvo com o Claude Code instalado na
+//! A parte não determinística: pesquisa de preço com o Claude Code instalado na
 //! máquina (`claude -p`, login da assinatura). A resposta passa pelo `--json-schema`
 //! e depois pela validação de `promo_core::pesquisa`; nada da IA é gravado sem isso.
 
@@ -315,17 +315,27 @@ pub fn ler_envelope(stdout: &str) -> Result<(serde_json::Value, Option<f64>), Er
     }
 }
 
-// ---------- pesquisa de preço-alvo ----------
+// ---------- pesquisa de preço ----------
 
 pub const SCHEMA_PESQUISA: &str = r#"{
   "type": "object",
   "additionalProperties": false,
-  "required": ["produto", "preco_alvo", "menor_preco_visto", "preco_tipico", "confianca", "justificativa", "fontes", "palavras_obrigatorias", "palavras_proibidas", "titulos_exemplo"],
+  "required": ["produto", "menor_preco_visto", "preco_tipico", "termometro", "confianca", "justificativa", "fontes", "palavras_obrigatorias", "palavras_proibidas", "titulos_exemplo"],
   "properties": {
     "produto": {"type": "string", "description": "Nome do produto como identificado"},
-    "preco_alvo": {"type": "number", "description": "Preço em reais (ex.: 239.90) que vale avisar"},
     "menor_preco_visto": {"type": ["number", "null"], "description": "Menor preço à vista encontrado nos últimos ~6 meses, em reais"},
-    "preco_tipico": {"type": ["number", "null"], "description": "Preço mais comum fora de promoção, em reais"},
+    "preco_tipico": {"type": "number", "description": "Preço normal: o que se paga de verdade fora de promoção, em reais"},
+    "termometro": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pelando", "quente", "morno"],
+      "description": "Até que preço em reais (ex.: 239.90) vale cada nível: pelando < quente < morno < preco_tipico",
+      "properties": {
+        "pelando": {"type": "number"},
+        "quente": {"type": "number"},
+        "morno": {"type": "number"}
+      }
+    },
     "confianca": {"type": "string", "enum": ["baixa", "media", "alta"]},
     "justificativa": {"type": "string", "description": "2 a 5 frases, em português"},
     "fontes": {
@@ -357,7 +367,7 @@ pub const SCHEMA_PESQUISA: &str = r#"{
 pub fn prompt_pesquisa(produto: &str, detalhes: &str) -> String {
     let detalhes = if detalhes.trim().is_empty() { String::new() } else { format!("\nDetalhes: {}", detalhes.trim()) };
     format!(
-        "Você ajuda a definir um preço-alvo para um alerta pessoal de promoção no Brasil.
+        "Você ajuda a montar o termômetro de preço de um alerta pessoal de promoção no Brasil.
 
 Produto: {produto}{detalhes}
 
@@ -370,8 +380,15 @@ Regras:
 - Em `fontes` só entra o mesmo produto: outro tamanho, modelo ou kit fica de fora.
 - Se uma página bloquear o acesso, não tente contornar; use outra fonte.
 - Ignore usados, recondicionados, importados sem garantia e variações diferentes do produto.
-- preco_alvo: um preço bom mas realista, que já apareceu ou costuma aparecer em promoções \
-(perto do menor preço visto nos últimos ~6 meses, sem usar um erro de preço isolado).
+- preco_tipico: o preço normal, quanto se paga de verdade hoje num dia sem promoção. Não use o preço \
+riscado (\"De R$ ...\") nem o preço de tabela: lojas inflam esse valor para o desconto parecer maior.
+- termometro: o maior preço que ainda conta em cada nível. Os três sobem e ficam abaixo do preco_tipico \
+(entre morno e preco_tipico o alerta sai como \"frio\", preço normal):
+  - pelando: oferta rara, das melhores dos últimos ~6 meses. Igual ou pouco acima do menor_preco_visto, nunca \
+abaixo dele, e sem se basear num erro de preço isolado.
+  - quente: promoção boa, que aparece de vez em quando (datas de oferta, cupom).
+  - morno: só um pouco mais barato que o normal, mas economia de verdade.
+  Baseie-se nos preços que você encontrou; se o preço quase não varia, as faixas ficam próximas.
 - confianca: \"alta\" com várias fontes concordando; \"baixa\" se achou pouca coisa.
 - Valores em reais como número (239.90), sem \"R$\".
 

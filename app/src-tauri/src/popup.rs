@@ -2,6 +2,7 @@
 //! e o "plim" tocado pelo próprio app. Funciona mesmo com as notificações do Windows
 //! desligadas.
 
+use promo_core::Nivel;
 use promo_motor::Achado;
 use serde::Serialize;
 use std::sync::Mutex;
@@ -23,6 +24,7 @@ pub struct ItemPopup {
     pub id: Option<i64>,
     pub titulo: String,
     pub preco: Option<String>,
+    pub nivel: Option<Nivel>,
     pub detalhe: String,
     pub link: String,
     /// Condições do cupom (as primeiras; a lista inteira fica na janela).
@@ -70,6 +72,7 @@ pub fn item_de(a: &Achado, agora: chrono::DateTime<chrono::Utc>) -> ItemPopup {
         id: a.alerta.as_ref().map(|al| al.id),
         titulo: d.titulo.clone(),
         preco: d.preco.map(|p| p.to_string()),
+        nivel: d.nivel,
         detalhe: format!("{}{loja}", d.motivo),
         link: a.link.clone(),
         condicoes: d.condicoes.iter().take(MAX_CONDICOES).cloned().collect(),
@@ -164,6 +167,7 @@ mod testes {
             id: None,
             titulo: t.into(),
             preco: None,
+            nivel: None,
             detalhe: String::new(),
             link: String::new(),
             condicoes: Vec::new(),

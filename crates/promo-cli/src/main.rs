@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Duration, Local, Utc};
 use clap::{Parser, Subcommand, ValueEnum};
-use promo_core::{Centavos, Loja, MonitorCfg, TipoMonitor, termos::CasamentoCfg};
+use promo_core::{Centavos, Loja, MonitorCfg, Termometro, TipoMonitor, termos::CasamentoCfg};
 use promo_fontes::{Canal, Cliente};
 use promo_motor::{Opcoes, Relatorio, varrer_buscas, varrer_telegram};
 use promo_store::Store;
@@ -85,7 +85,7 @@ enum AcaoCanal {
 
 #[derive(Subcommand)]
 enum AcaoIa {
-    /// Pesquisa o histórico de preço na web e propõe um preço-alvo, com fontes
+    /// Pesquisa o histórico de preço na web e propõe preço normal e termômetro, com fontes
     Preco {
         /// O produto (se omitido com --monitor, usa o nome e os termos do monitor)
         produto: Option<String>,
@@ -95,7 +95,7 @@ enum AcaoIa {
         /// Liga a pesquisa a este monitor
         #[arg(long)]
         monitor: Option<i64>,
-        /// Usa o alvo como preço máximo do monitor (exige --monitor)
+        /// Usa o preço normal e o termômetro no monitor (exige --monitor)
         #[arg(long, requires = "monitor")]
         aplicar: bool,
         /// Pesquisa e mostra, mas não grava nada
@@ -123,6 +123,8 @@ enum Tipo {
     Cupom,
 }
 
+// Lido uma vez da linha de comando: o tamanho da variante não importa.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 enum AcaoMonitor {
     /// Cria um monitor. Sem termos, vale o nome. Termos: `16gb|16 gb` (uma das grafias), `game` (começo da palavra), `tv!` (palavra inteira), `re:<regex>`
@@ -143,6 +145,15 @@ enum AcaoMonitor {
         /// Avisa até este preço efetivo (ex.: 240 ou 239,90)
         #[arg(long)]
         preco_max: Option<String>,
+        /// Termômetro (os três juntos, abaixo de --preco-max, que é o preço normal): até este valor é pelando
+        #[arg(long, requires_all = ["quente", "morno", "preco_max"])]
+        pelando: Option<String>,
+        /// Até este valor é quente
+        #[arg(long, requires = "pelando")]
+        quente: Option<String>,
+        /// Até este valor é morno; daí ao --preco-max é frio
+        #[arg(long, requires = "pelando")]
+        morno: Option<String>,
         #[arg(long)]
         desconto_min: Option<u8>,
         #[arg(long)]
@@ -185,7 +196,8 @@ fn imprimir_relatorio(rel: &Relatorio, dry_run: bool, verbose: bool, agora: Date
     println!("{}{}", if dry_run { "[dry-run] " } else { "" }, rel.resumo());
     for a in &rel.achados {
         let marca = if a.repetido { "  (repetido)" } else { "  NOVO" };
-        let preco = a.disparo.preco.map(|p| format!(" {p}")).unwrap_or_default();
+        let nivel = a.disparo.nivel.map(|n| format!(" [{}]", n.nome())).unwrap_or_default();
+        let preco = a.disparo.preco.map(|p| format!(" {p}{nivel}")).unwrap_or_default();
         let atraso = match a.publicado_em {
             Some(p) if a.recuperado(agora) => format!(" [enquanto offline: publicado {}]", ha(p, agora)),
             _ => String::new(),
@@ -206,13 +218,16 @@ fn imprimir_relatorio(rel: &Relatorio, dry_run: bool, verbose: bool, agora: Date
 fn imprimir_pesquisa(p: &promo_core::PesquisaPreco) {
     let opt = |c: Option<Centavos>| c.map(|v| v.to_string()).unwrap_or("?".into());
     println!(
-        "{}: alvo {} (menor visto {}, típico {}) · confiança {}",
+        "{}: avisar até {} (menor visto {}, normal {}) · confiança {}",
         p.produto,
-        p.preco_alvo,
+        p.preco_max,
         opt(p.menor_visto),
         opt(p.preco_tipico),
         p.confianca.nome()
     );
+    if let Some(t) = &p.termometro {
+        println!("    pelando até {} · quente até {} · morno até {} · frio até {}", t.pelando, t.quente, t.morno, p.preco_max);
+    }
     println!("    {}", p.justificativa);
     if let Some(t) = &p.termos {
         println!("    palavras: todos [{}] · nenhum [{}]", t.todos.join(", "), t.nenhum.join(", "));
@@ -295,6 +310,9 @@ fn main() -> Result<()> {
                 todos,
                 nenhum,
                 preco_max,
+                pelando,
+                quente,
+                morno,
                 desconto_min,
                 cupom_min_reais,
                 cupom_min_pct,
@@ -305,6 +323,10 @@ fn main() -> Result<()> {
                     .iter()
                     .map(|l| Loja::de_slug(l).with_context(|| format!("loja desconhecida: {l}")))
                     .collect::<Result<Vec<_>>>()?;
+                let termometro = match (reais(&pelando, "--pelando")?, reais(&quente, "--quente")?, reais(&morno, "--morno")?) {
+                    (Some(pelando), Some(quente), Some(morno)) => Some(Termometro { pelando, quente, morno }),
+                    _ => None,
+                };
                 let cfg = MonitorCfg {
                     nome,
                     tipo: match tipo {
@@ -313,6 +335,7 @@ fn main() -> Result<()> {
                     },
                     casamento: CasamentoCfg { algum, todos, nenhum },
                     preco_max: reais(&preco_max, "--preco-max")?,
+                    termometro,
                     desconto_min_pct: desconto_min,
                     cupom_min_reais: reais(&cupom_min_reais, "--cupom-min-reais")?,
                     cupom_min_pct,
@@ -326,7 +349,7 @@ fn main() -> Result<()> {
             AcaoMonitor::List => {
                 for m in store.listar_monitores()? {
                     println!(
-                        "#{:<3} {:?} {:<28} {} algum {:?} todos {:?} nenhum {:?} | preço≤ {} desc≥ {} | cupom≥ {} / {}% | lojas {:?}",
+                        "#{:<3} {:?} {:<28} {} algum {:?} todos {:?} nenhum {:?} | preço≤ {}{} desc≥ {} | cupom≥ {} / {}% | lojas {:?}",
                         m.id,
                         m.tipo,
                         m.nome,
@@ -335,6 +358,7 @@ fn main() -> Result<()> {
                         m.casamento.todos,
                         m.casamento.nenhum,
                         m.preco_max.map(|p| p.to_string()).unwrap_or("-".into()),
+                        m.termometro.map(|t| format!(" (pelando {} quente {} morno {})", t.pelando, t.quente, t.morno)).unwrap_or_default(),
                         m.desconto_min_pct.map(|p| format!("{p}%")).unwrap_or("-".into()),
                         m.cupom_min_reais.map(|p| p.to_string()).unwrap_or("-".into()),
                         m.cupom_min_pct.map(|p| p.to_string()).unwrap_or("-".into()),
@@ -410,7 +434,7 @@ fn main() -> Result<()> {
                     a.criado_em.with_timezone(&Local).format("%d/%m %H:%M"),
                     a.monitor_id,
                     a.titulo,
-                    a.preco.map(|p| format!(" {p}")).unwrap_or_default(),
+                    a.preco.map(|p| format!(" {p}{}", a.nivel.map(|n| format!(" [{}]", n.nome())).unwrap_or_default())).unwrap_or_default(),
                     a.motivo,
                     a.link
                 );

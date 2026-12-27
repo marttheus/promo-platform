@@ -49,7 +49,11 @@ function desenhar(c) {
     ...c.itens.map((i) => {
       const li = el("li", "popup-item");
       li.append(el("div", "popup-titulo", i.titulo));
-      if (i.preco) li.append(el("div", "popup-preco", i.preco));
+      if (i.preco) {
+        const preco = el("div", "popup-preco", i.preco);
+        if (i.nivel) preco.append(" ", el("span", `nivel ${i.nivel}`, i.nivel));
+        li.append(preco);
+      }
       li.append(el("div", "popup-detalhe", i.detalhe));
       if (i.aviso) li.append(el("div", "popup-aviso", i.aviso));
       if (i.condicoes?.length) {

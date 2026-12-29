@@ -391,6 +391,27 @@ pub fn marcar_vistos(app: AppHandle, estado: State<Estado>) -> R<usize> {
     Ok(n)
 }
 
+/// Item do histórico de preços de um monitor: um alerta com preço registrado.
+#[derive(Serialize)]
+pub struct HistoricoPrecoView {
+    preco: Centavos,
+    nivel: Option<Nivel>,
+    titulo: String,
+    criado_em: DateTime<Utc>,
+}
+
+/// Alertas com preço de um monitor em ordem cronológica.
+/// Deixa claro na UI que são preços de alertas, não do mercado inteiro.
+#[tauri::command]
+pub fn historico_precos(estado: State<Estado>, monitor_id: i64) -> R<Vec<HistoricoPrecoView>> {
+    Ok(store!(estado)
+        .historico_precos(monitor_id, 500)
+        .map_err(txt)?
+        .into_iter()
+        .map(|i| HistoricoPrecoView { preco: i.preco, nivel: i.nivel, titulo: i.titulo, criado_em: i.criado_em })
+        .collect())
+}
+
 /// Marca um alerta como lido (ao abrir a oferta, na janela ou no pop-up).
 #[tauri::command]
 pub fn marcar_visto(app: AppHandle, estado: State<Estado>, id: i64) -> R<()> {

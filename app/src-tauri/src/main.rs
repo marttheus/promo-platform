@@ -132,6 +132,7 @@ fn main() {
             comandos::ativar_canal,
             comandos::remover_canal,
             comandos::alertas,
+            comandos::historico_precos,
             comandos::marcar_vistos,
             comandos::marcar_visto,
             comandos::abrir_link,

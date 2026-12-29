@@ -219,6 +219,107 @@ $("#btn-vistos").addEventListener("click", async () => {
   await carregarAlertas();
 });
 
+// ---------- histórico de preços ----------
+
+function svgHistorico(itens) {
+  const W = 500, H = 90, PL = 6, PR = 6, PT = 18, PB = 6;
+  const precos = itens.map((i) => i.preco);
+  const minP = Math.min(...precos);
+  const maxP = Math.max(...precos);
+  const span = maxP - minP || 1;
+  const n = itens.length;
+  const cx = (i) => PL + (n <= 1 ? (W - PL - PR) / 2 : (i / (n - 1)) * (W - PL - PR));
+  const cy = (p) => PT + (1 - (p - minP) / span) * (H - PT - PB);
+
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("class", "historico-svg");
+  svg.setAttribute("aria-hidden", "true");
+
+  const polyline = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+  polyline.setAttribute("points", itens.map((item, i) => `${cx(i)},${cy(item.preco)}`).join(" "));
+  polyline.setAttribute("fill", "none");
+  polyline.setAttribute("stroke", "var(--marca)");
+  polyline.setAttribute("stroke-width", "1.5");
+  svg.appendChild(polyline);
+
+  // pontos de cada alerta
+  for (let i = 0; i < n; i++) {
+    const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    dot.setAttribute("cx", String(cx(i)));
+    dot.setAttribute("cy", String(cy(itens[i].preco)));
+    dot.setAttribute("r", itens[i].preco === minP ? "4" : "2.5");
+    dot.setAttribute("fill", itens[i].preco === minP ? "var(--pelando)" : "var(--marca)");
+    svg.appendChild(dot);
+  }
+
+  // rótulo do preço mínimo
+  const minIdx = precos.indexOf(minP);
+  const lx = cx(minIdx);
+  const ly = cy(minP);
+  const lbl = document.createElementNS("http://www.w3.org/2000/svg", "text");
+  lbl.setAttribute("x", String(lx));
+  lbl.setAttribute("y", String(Math.max(13, ly - 5)));
+  lbl.setAttribute("text-anchor", minIdx < n / 2 ? "start" : "end");
+  lbl.setAttribute("font-size", "11");
+  lbl.setAttribute("fill", "var(--pelando)");
+  lbl.textContent = reais(minP) + " ↓ mínimo";
+  svg.appendChild(lbl);
+
+  return svg;
+}
+
+function tabelaHistorico(itens) {
+  const minP = Math.min(...itens.map((i) => i.preco));
+  const linhas = itens.map((item) =>
+    el(
+      "tr",
+      { class: item.preco === minP ? "historico-min" : "" },
+      el("td", { class: "meta", text: hora(item.criado_em) }),
+      el("td", { text: reais(item.preco) }),
+      el("td", {}, chipNivel(item.nivel)),
+      el("td", { class: "meta", text: item.titulo })
+    )
+  );
+  return el(
+    "table",
+    { class: "historico-tabela" },
+    el("thead", {}, el("tr", {},
+      el("th", { text: "Data" }),
+      el("th", { text: "Preço" }),
+      el("th", { text: "Nível" }),
+      el("th", { text: "Título do alerta" })
+    )),
+    el("tbody", {}, ...linhas)
+  );
+}
+
+function detailsHistorico(monitorId) {
+  const corpo = el("div", { class: "historico-corpo" });
+  const details = el(
+    "details",
+    { class: "historico" },
+    el("summary", { text: "Histórico de preços dos alertas" }),
+    corpo
+  );
+  let carregado = false;
+  details.addEventListener("toggle", () => {
+    if (!details.open || carregado) return;
+    carregado = true;
+    corpo.textContent = "Carregando…";
+    chamar("historico_precos", { monitorId }).then((itens) => {
+      if (!itens.length) {
+        corpo.textContent = "Nenhum alerta com preço registrado para este monitor ainda.";
+        return;
+      }
+      corpo.replaceChildren(svgHistorico(itens), tabelaHistorico(itens));
+    }).catch(() => {
+      corpo.textContent = "Erro ao carregar o histórico.";
+    });
+  });
+  return details;
+}
+
 // ---------- monitores ----------
 
 let lojas = [];
@@ -291,7 +392,8 @@ async function carregarMonitores() {
             await chamar("remover_monitor", { id: m.id });
             await carregarMonitores();
           })
-        )
+        ),
+        m.tipo === "produto" ? detailsHistorico(m.id) : null
       )
     )
   );

@@ -158,6 +158,15 @@ pub struct Alerta {
     pub publicado_em: Option<DateTime<Utc>>,
 }
 
+/// Entrada do histórico de preços de um monitor: um alerta que tinha preço.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoricoPrecoItem {
+    pub preco: Centavos,
+    pub nivel: Option<Nivel>,
+    pub titulo: String,
+    pub criado_em: DateTime<Utc>,
+}
+
 /// Pesquisa de preço gravada, com de onde veio e se já foi aplicada.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PesquisaSalva {
@@ -526,6 +535,25 @@ impl Store {
         Ok(it.collect::<Result<_, _>>()?)
     }
 
+    /// Alertas com preço de um monitor em ordem cronológica; alertas sem preço são excluídos.
+    /// Retorna vazio para monitor sem alertas ou sem preços registrados.
+    pub fn historico_precos(&self, monitor_id: i64, limite: usize) -> Resultado<Vec<HistoricoPrecoItem>> {
+        let mut st = self.con.prepare(
+            "SELECT preco, nivel, titulo, criado_em FROM alertas
+             WHERE monitor_id = ?1 AND preco IS NOT NULL
+             ORDER BY criado_em ASC LIMIT ?2",
+        )?;
+        let it = st.query_map(params![monitor_id, limite as i64], |r| {
+            Ok(HistoricoPrecoItem {
+                preco: Centavos(r.get::<_, i64>(0)?),
+                nivel: r.get::<_, Option<String>>(1)?.and_then(|n| Nivel::de_slug(&n)),
+                titulo: r.get(2)?,
+                criado_em: ler_ts(r.get(3)?).unwrap_or_default(),
+            })
+        })?;
+        Ok(it.collect::<Result<_, _>>()?)
+    }
+
     pub fn marcar_vistos(&self) -> Resultado<usize> {
         Ok(self.con.execute("UPDATE alertas SET visto = 1 WHERE visto = 0", [])?)
     }
@@ -855,6 +883,46 @@ mod testes {
         assert!(matches!(s.aplicar_pesquisa(p, 99, agora()), Err(ErroStore::MonitorInexistente(99))));
         assert!(matches!(s.aplicar_pesquisa(42, m, agora()), Err(ErroStore::PesquisaInexistente(42))));
         assert!(s.registrar_pesquisa(&pesquisa(), Some(99), None, agora()).is_err());
+    }
+
+    #[test]
+    fn historico_precos_do_monitor() {
+        let s = Store::em_memoria().unwrap();
+        let mid = s.salvar_monitor(&cfg_barra(), agora()).unwrap();
+        assert_eq!(mid, 1);
+
+        // alerta com preço
+        s.registrar_se_novo(&disparo("produto:a", Some(25000)), &ctx(agora())).unwrap();
+        // alerta sem preço — deve ser excluído do histórico
+        s.registrar_se_novo(&disparo("produto:sem_preco", None), &ctx(agora())).unwrap();
+        // alerta com preço menor, registrado depois
+        let depois = agora() + Duration::hours(2);
+        let d2 = Disparo {
+            monitor_id: 1,
+            chave: "produto:b".into(),
+            preco: Some(Centavos(22000)),
+            nivel: Some(Nivel::Pelando),
+            titulo: "Oferta barata".into(),
+            motivo: "m".into(),
+            loja: None,
+            condicoes: vec![],
+        };
+        s.registrar_se_novo(&d2, &Contexto { link: "https://x", origem: "@c", texto: "t", agora: depois, publicado_em: None }).unwrap();
+
+        let hist = s.historico_precos(1, 100).unwrap();
+        // só os 2 com preço, em ordem cronológica
+        assert_eq!(hist.len(), 2);
+        assert_eq!(hist[0].preco, Centavos(25000));
+        assert_eq!(hist[1].preco, Centavos(22000));
+        assert_eq!(hist[1].nivel, Some(Nivel::Pelando));
+        assert_eq!(hist[1].titulo, "Oferta barata");
+
+        // monitor sem alertas → vazio (sem erro)
+        let mid2 = s.salvar_monitor(&cfg_barra(), agora()).unwrap();
+        assert!(s.historico_precos(mid2, 100).unwrap().is_empty());
+
+        // monitor inexistente → vazio (sem erro)
+        assert!(s.historico_precos(99, 100).unwrap().is_empty());
     }
 
     #[test]

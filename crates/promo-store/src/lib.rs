@@ -535,13 +535,16 @@ impl Store {
         Ok(it.collect::<Result<_, _>>()?)
     }
 
-    /// Alertas com preço de um monitor em ordem cronológica; alertas sem preço são excluídos.
+    /// Os `limite` alertas com preço mais recentes de um monitor, em ordem cronológica.
+    /// Se houver mais alertas que `limite`, os mais antigos são descartados.
     /// Retorna vazio para monitor sem alertas ou sem preços registrados.
     pub fn historico_precos(&self, monitor_id: i64, limite: usize) -> Resultado<Vec<HistoricoPrecoItem>> {
         let mut st = self.con.prepare(
-            "SELECT preco, nivel, titulo, criado_em FROM alertas
-             WHERE monitor_id = ?1 AND preco IS NOT NULL
-             ORDER BY criado_em ASC LIMIT ?2",
+            "SELECT preco, nivel, titulo, criado_em FROM (
+                 SELECT preco, nivel, titulo, criado_em FROM alertas
+                 WHERE monitor_id = ?1 AND preco IS NOT NULL
+                 ORDER BY criado_em DESC LIMIT ?2
+             ) ORDER BY criado_em ASC",
         )?;
         let it = st.query_map(params![monitor_id, limite as i64], |r| {
             Ok(HistoricoPrecoItem {
@@ -916,6 +919,11 @@ mod testes {
         assert_eq!(hist[1].preco, Centavos(22000));
         assert_eq!(hist[1].nivel, Some(Nivel::Pelando));
         assert_eq!(hist[1].titulo, "Oferta barata");
+
+        // limite menor que o total → retorna os mais recentes em ordem cronológica
+        let hist1 = s.historico_precos(1, 1).unwrap();
+        assert_eq!(hist1.len(), 1);
+        assert_eq!(hist1[0].preco, Centavos(22000), "limite 1 deve trazer o mais recente");
 
         // monitor sem alertas → vazio (sem erro)
         let mid2 = s.salvar_monitor(&cfg_barra(), agora()).unwrap();

@@ -230,7 +230,8 @@ select { font: inherit; color: inherit; background: var(--cartao); border: 1px s
 .faixa-atualizacao span { flex: 1; }
 
 /* ---------- histórico de preços ---------- */
-.item { flex-wrap: wrap; }
+/* flex-wrap só nos itens de monitor que têm o <details> de histórico */
+.item:has(> details.historico) { flex-wrap: wrap; }
 .item > details.historico { width: 100%; border-top: 1px solid var(--borda); padding-top: 8px; margin-top: 6px; }
 .historico-svg { width: 100%; height: auto; display: block; margin: 6px 0 10px; }
 .historico-tabela { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 4px; }

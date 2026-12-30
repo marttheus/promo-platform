@@ -662,6 +662,79 @@ mod testes {
     }
 }
 
+// ---------- Discord ----------
+
+#[derive(Serialize)]
+pub struct DiscordStatus {
+    ativo: bool,
+    configurado: bool,
+}
+
+/// Situação do webhook: se está ativo e se tem URL configurada.
+/// A URL nunca é devolvida.
+#[tauri::command]
+pub fn discord_status(estado: State<Estado>) -> R<DiscordStatus> {
+    let s = store!(estado);
+    Ok(DiscordStatus {
+        ativo: crate::discord::ativo(&s),
+        configurado: crate::discord::webhook_url(&s).is_some(),
+    })
+}
+
+/// Valida e salva a URL do webhook. String vazia remove a URL e desativa.
+/// A URL não aparece em nenhuma mensagem de erro devolvida.
+#[tauri::command]
+pub fn discord_salvar_webhook(estado: State<Estado>, url: String) -> R<()> {
+    let s = store!(estado);
+    let url = url.trim().to_string();
+    if url.is_empty() {
+        // Remover: sobrescreve com valor sentinela vazio; alternativa seria deletar a chave
+        // mas o store só tem definir_config. Desativa junto.
+        s.definir_config(crate::discord::CHAVE_WEBHOOK, "").map_err(txt)?;
+        s.definir_config(crate::discord::CHAVE_ATIVO, "0").map_err(txt)?;
+        return Ok(());
+    }
+    // Valida sem expor a URL no erro
+    crate::discord::validar_url(&url)?;
+    s.definir_config(crate::discord::CHAVE_WEBHOOK, &url).map_err(txt)?;
+    Ok(())
+}
+
+/// Liga ou desliga o envio para o Discord. Só liga se já houver URL configurada.
+#[tauri::command]
+pub fn discord_definir_ativo(estado: State<Estado>, ativo: bool) -> R<bool> {
+    let s = store!(estado);
+    if ativo {
+        let url = crate::discord::webhook_url(&s);
+        let configurado = url.map(|u| !u.is_empty()).unwrap_or(false);
+        if !configurado {
+            return Err("configure o webhook do Discord antes de ativar".into());
+        }
+    }
+    s.definir_config(crate::discord::CHAVE_ATIVO, if ativo { "1" } else { "0" }).map_err(txt)?;
+    Ok(ativo)
+}
+
+/// Envia uma mensagem de teste; falha genérica sem expor a URL.
+#[tauri::command]
+pub async fn discord_testar(estado: State<'_, Estado>) -> R<()> {
+    let url = {
+        let s = store!(estado);
+        if !crate::discord::ativo(&s) {
+            return Err("o webhook do Discord não está ativo".into());
+        }
+        let u = crate::discord::webhook_url(&s).unwrap_or_default();
+        if u.is_empty() {
+            return Err("webhook não configurado".into());
+        }
+        u
+    };
+    tauri::async_runtime::spawn_blocking(move || crate::discord::enviar_teste(&url))
+        .await
+        .map_err(txt)?
+        .map_err(|()| "falha ao enviar a mensagem de teste (verifique a URL e a conexão)".to_string())
+}
+
 // ---------- atualização ----------
 
 #[tauri::command]

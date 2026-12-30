@@ -192,6 +192,20 @@ fn rodada(app: &AppHandle, st: &Mutex<Status>, store: &Store, clientes: &Cliente
             popup::tocar(&s);
         }
         let _ = app.emit("alertas-novos", novos.len());
+        // Envia para o Discord em thread separada; falha não bloqueia nem derruba a rodada.
+        let mensagens: Vec<String> = novos
+            .iter()
+            .map(|a| {
+                crate::discord::formatar_mensagem(
+                    &a.disparo.titulo,
+                    a.disparo.preco,
+                    a.disparo.nivel,
+                    &a.disparo.motivo,
+                    &a.link,
+                )
+            })
+            .collect();
+        crate::discord::notificar_em_fundo(store, mensagens);
     }
     crate::contador::mostrar(app, store.nao_vistos().unwrap_or(0));
     let n_novos = novos.len();

@@ -713,6 +713,75 @@ $("#form-canal").addEventListener("submit", async (ev) => {
   await carregarCanais();
 });
 
+// ---------- Discord ----------
+
+async function carregarDiscord() {
+  const st = await chamar("discord_status");
+  const configurado = st.configurado;
+  const ativo = st.ativo;
+  // campo de URL: vazio quando não configurado; placeholder indica estado
+  const campo = $("#dc-url");
+  campo.placeholder = configurado
+    ? "(configurado — cole a URL para substituir)"
+    : "https://discord.com/api/webhooks/…";
+  campo.value = "";
+  $("#dc-remover").hidden = !configurado;
+  const chk = $("#dc-ativo");
+  chk.disabled = !configurado;
+  chk.checked = ativo && configurado;
+  $("#dc-testar").disabled = !configurado || !ativo;
+}
+
+$("#dc-salvar").addEventListener("click", async () => {
+  const url = $("#dc-url").value.trim();
+  if (!url) {
+    aviso("Digite a URL do webhook antes de salvar", true);
+    return;
+  }
+  try {
+    await invoke("discord_salvar_webhook", { url });
+    aviso("URL do webhook salva");
+    await carregarDiscord();
+  } catch (e) {
+    aviso(String(e), true);
+  }
+});
+
+$("#dc-remover").addEventListener("click", async () => {
+  try {
+    await invoke("discord_salvar_webhook", { url: "" });
+    aviso("Webhook removido");
+    await carregarDiscord();
+  } catch (e) {
+    aviso(String(e), true);
+  }
+});
+
+$("#dc-ativo").addEventListener("change", async (ev) => {
+  try {
+    const ativo = await chamar("discord_definir_ativo", { ativo: ev.target.checked });
+    ev.target.checked = ativo;
+    $("#dc-testar").disabled = !ativo;
+    aviso(ativo ? "Alertas do Discord ativados" : "Alertas do Discord desativados");
+  } catch (e) {
+    ev.target.checked = !ev.target.checked;
+    aviso(String(e), true);
+  }
+});
+
+$("#dc-testar").addEventListener("click", async () => {
+  const btn = $("#dc-testar");
+  btn.disabled = true;
+  try {
+    await chamar("discord_testar");
+    aviso("Mensagem de teste enviada para o Discord");
+  } catch (e) {
+    aviso(String(e), true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 // ---------- ajustes ----------
 
 async function carregarAjustes() {
@@ -723,6 +792,7 @@ async function carregarAjustes() {
   $("#aj-som").value = s.som;
   $("#aj-busca").checked = s.busca_ativa;
   $("#aj-busca-int").value = s.busca_intervalo_min || 30;
+  await carregarDiscord();
 }
 async function salvarBusca() {
   try {

@@ -7,7 +7,7 @@ use promo_fontes::Cliente;
 use promo_motor::{Achado, Opcoes, varrer_telegram};
 use promo_store::Store;
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -140,7 +140,7 @@ pub fn iniciar(app: AppHandle, db: PathBuf) -> Result<Controle, promo_store::Err
                 if pausado && !manual {
                     continue;
                 }
-                rodada(&app, &st, &store, &clientes, manual, &mut ultima_busca, &db);
+                rodada(&app, &st, &store, &clientes, manual, &mut ultima_busca);
             }
         })
         .expect("criar a thread do vigia");
@@ -158,7 +158,7 @@ fn atualizar(app: &AppHandle, st: &Mutex<Status>, f: impl FnOnce(&mut Status)) {
 
 /// Uma rodada: canais sempre; busca nas lojas se ligada e se já passou o intervalo dela
 /// (ou se foi pedida na mão). Notifica tudo que for novo junto.
-fn rodada(app: &AppHandle, st: &Mutex<Status>, store: &Store, clientes: &Clientes, manual: bool, ultima_busca: &mut Option<Instant>, db: &Path) {
+fn rodada(app: &AppHandle, st: &Mutex<Status>, store: &Store, clientes: &Clientes, manual: bool, ultima_busca: &mut Option<Instant>) {
     atualizar(app, st, |s| s.rodando = true);
     let agora = Utc::now();
     let mut rels = Vec::new();
@@ -205,7 +205,7 @@ fn rodada(app: &AppHandle, st: &Mutex<Status>, store: &Store, clientes: &Cliente
                 )
             })
             .collect();
-        crate::discord::notificar_em_fundo(store, mensagens, db);
+        crate::discord::notificar_em_fundo(store, mensagens);
     }
     crate::contador::mostrar(app, store.nao_vistos().unwrap_or(0));
     let n_novos = novos.len();

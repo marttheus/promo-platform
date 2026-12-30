@@ -108,6 +108,25 @@
         <label>Buscar a cada <input id="aj-busca-int" type="number" min="15" max="1440" step="5"> minutos</label>
       </div>
 
+      <h2 class="sub">Alertas no Discord <span class="chip">opcional</span></h2>
+      <div class="cartao ajustes">
+        <p class="ajuda">Cola a URL do webhook do Discord para receber alertas no celular. A URL fica só neste computador e nunca vai a log nem a mensagem de erro.</p>
+        <div class="linha-ia">
+          <label style="flex:1">Webhook
+            <input id="dc-url" type="password" autocomplete="off" placeholder="https://discord.com/api/webhooks/…" style="width:100%">
+          </label>
+        </div>
+        <div class="linha-ia">
+          <button id="dc-salvar" type="button">Salvar URL</button>
+          <button id="dc-remover" type="button" class="sec perigo" hidden>Remover</button>
+        </div>
+        <label class="check"><input id="dc-ativo" type="checkbox" disabled> Enviar alertas para o Discord</label>
+        <div class="linha-ia">
+          <button id="dc-testar" type="button" class="sec" disabled>Testar webhook</button>
+        </div>
+        <p id="dc-ajuda" class="ajuda">Crie o webhook em Configurações do servidor do Discord → Integrações → Webhooks. Veja a documentação oficial em discord.com/developers/docs/resources/webhook</p>
+      </div>
+
       <h2 class="sub">Pesquisa de preço com IA <span class="chip">opcional</span></h2>
       <div class="cartao ajustes">
         <p class="ajuda">Descobre o preço normal, preenche o termômetro (pelando, quente, morno e frio), com as fontes, e sugere as palavras-chave do monitor, pesquisando na web. Usa o

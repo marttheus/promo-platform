@@ -6,6 +6,7 @@
 mod atualizacao;
 mod comandos;
 mod contador;
+mod discord;
 mod popup;
 mod vigia;
 
@@ -153,6 +154,10 @@ fn main() {
             comandos::atualizacao_status,
             comandos::verificar_atualizacao,
             comandos::instalar_atualizacao,
+            comandos::discord_status,
+            comandos::discord_salvar_webhook,
+            comandos::discord_definir_ativo,
+            comandos::discord_testar,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o app");
